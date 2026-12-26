@@ -364,6 +364,51 @@ Shader "Hidden/Regraphiced/GI"
     float4 _RgBlast;                 // fireball: centre, radius (0 = off)
     float4 _RgBlastFx;               // heat, smoke, how far the shock wave has run over the sea, its strength
 
+    // The alien gun: its beam, and the hole that the blast tears into the clouds.
+    float4 _RgBeamA, _RgBeamB;       // muzzle, power of the beam; how far it has got, charge at the muzzle
+    float4 _RgHole;                  // centre x and z, radius, strength
+
+    // Glow of the beam along a view ray that ends after far metres.
+    float3 BeamGlow(float3 o, float3 v, float far)
+    {
+        float3 sum = 0, u = _RgBeamB.xyz - _RgBeamA.xyz, w = _RgBeamA.xyz - o;
+        if (_RgBeamA.w > 0)
+        {
+            float len = max(length(u), 1); u /= len;
+            float b = dot(u, v), t = clamp((dot(w, v) - b * dot(w, u)) / max(1 - b * b, 1e-4), 0, far);
+            float s = clamp(dot(o + v * t - _RgBeamA.xyz, u), 0, len);
+            t = clamp(dot(w + u * s, v), 0, far);
+            float off = length(w + u * s - v * t), core = 5 + t * 0.0007;
+            // A pulse runs up it, and it frays as it dies.
+            float run = 0.75 + 0.5 * tex3Dlod(_RgNoise, float4(s / 900 - _RgWind.z * 1.7, 0.3, 0.6, 0)).r;
+            sum = (float3(0.75, 1, 0.8) * 5 * exp(-off * off / (core * core)) + float3(0.1, 1, 0.3) * (0.9 * exp(-off / (core * 4)) + 0.1 * exp(-off / (core * 30)))) * _RgBeamA.w * run;
+        }
+        float t = clamp(dot(w, v), 0, far), off = length(w - v * t);
+        return sum + (float3(0.7, 1, 0.8) * 3 * exp(-off / 9) + float3(0.08, 1, 0.3) * (0.7 * exp(-off / 45) + 0.12 * exp(-off / 220))) * _RgBeamB.w;
+    }
+
+    // Light of an explosion and of the gun on a surface, or in the air if n is 0.
+    float3 FlashLight(float3 p, float3 n)
+    {
+        float3 sum = 0;
+        if (_RgBlast.w > 0)
+        {
+            float3 d = _RgBlast.xyz - p; float d2 = dot(d, d);
+            sum = float3(1, 0.36, 0.09) * _RgBlastFx.x * (_RgHole.w > 0 ? 2.5 : 6) * (any(n) ? saturate(dot(n, d) / sqrt(d2 + 1) * 0.7 + 0.3) : 0.5) * _RgBlast.w * _RgBlast.w / (_RgBlast.w * _RgBlast.w + d2);
+        }
+        if (_RgBeamA.w + _RgBeamB.w > 0)
+        {
+            float3 u = _RgBeamB.xyz - _RgBeamA.xyz, d = _RgBeamA.xyz - p;
+            float near = length(d);
+            float face = any(n) ? saturate(dot(n, d) / near * 0.6 + 0.4) : 1;
+            sum += float3(0.08, 1, 0.3) * _RgBeamB.w * face * 1.2 * 90 * 90 / (90 * 90 + near * near);
+            d += u * saturate(-dot(d, u) / max(dot(u, u), 1)); near = length(d);
+            face = any(n) ? saturate(dot(n, d) / near * 0.6 + 0.4) : 1;
+            sum += float3(0.08, 1, 0.3) * _RgBeamA.w * face * 130 / (130 + near) * exp(-near / 2500);
+        }
+        return sum;
+    }
+
     // Light of all fires on a surface, or in the air if n is 0.
     float3 FireLight(float3 p, float3 n)
     {
@@ -377,12 +422,7 @@ Shader "Hidden/Regraphiced/GI"
             float face = any(n) ? saturate(dot(n, d) / sqrt(d2 + 1) * 0.65 + 0.35) : 1;
             sum += _RgFireFx[i].z * face * R * R / (R * R + d2) * exp(-sqrt(d2) / 420);
         }
-        if (_RgBlast.w > 0)
-        {
-            float3 d = _RgBlast.xyz - p; float d2 = dot(d, d);
-            sum += _RgBlastFx.x * 6 * (any(n) ? saturate(dot(n, d) / sqrt(d2 + 1) * 0.7 + 0.3) : 0.5) * _RgBlast.w * _RgBlast.w / (_RgBlast.w * _RgBlast.w + d2);
-        }
-        return float3(1, 0.36, 0.09) * sum;
+        return float3(1, 0.36, 0.09) * sum + FlashLight(p, n);
     }
 
     // Torn, charred metal that still glows. It breathes slowly, patch by patch.
@@ -715,6 +755,15 @@ Shader "Hidden/Regraphiced/GI"
     {
         float h = (p.y - CLOUD_LOW) / (CLOUD_HIGH - CLOUD_LOW);
         if (h <= 0 || h >= 1) return 0;
+        // The gun's blast blows them apart and piles them up around the hole.
+        float gone = 0, rim = 0;
+        if (_RgHole.w > 0)
+        {
+            float r = length(p.xz - _RgHole.xy) / _RgHole.z + (tex3Dlod(_RgNoise, float4(p / 2300, 0)).r - 0.45) * 0.7;
+            gone = _RgHole.w * smoothstep(1, 0.75, r);
+            rim = _RgHole.w * exp(-(r - 1.1) * (r - 1.1) * 60) * 0.12;
+            if (gone > 0.99) return 0;
+        }
         p.xz += _RgCloud.y * float2(9, 5);
         float shape = tex3Dlod(_RgNoise, float4(p / 9500, 0)).r * 0.62 + tex3Dlod(_RgNoise, float4(p / 3100 + 0.37, 0)).r * 0.38;
         // Large open and crowded regions, so the sky isn't evenly dotted.
@@ -724,13 +773,14 @@ Shader "Hidden/Regraphiced/GI"
         // Some regions grow towers, the rest stay low.
         float grow = tex3Dlod(_RgNoise, float4(p.xz / 17000 + 0.23, 0.77, 0).xzyw).r;
         float tower = smoothstep(0.4, 0.58, grow) * _RgDay.x * (1 - _RgCloud.w);    // nights stay clear for the stars
-        cover = saturate(cover + tower * 0.15);
+        cover = saturate(cover + tower * 0.15 + rim - gone);
         h /= lerp(1, lerp(0.3, 1, tower), _RgDay.x);
         if (h >= 1) return 0;
         // Flat bases, rounded tops.
         shape *= smoothstep(0, 0.08, h) * (1 - smoothstep(0.25, 1, h) * lerp(0.75, 0.5, _RgDay.x));
         float d = saturate((shape - (1 - cover)) / max(cover, 0.05));
         if (d <= 0) return 0;
+        d *= 1 - gone;
         // Billows eat into the edges; without the finest ones close up it reads as cotton wool.
         float n = tex3Dlod(_RgNoise, float4(p / lerp(1500, 2600, _RgDay.x) + float3(0, _RgCloud.y * 0.0012, 0), 0)).g;
         if (fine) n = lerp(n, tex3Dlod(_RgNoise, float4(p / lerp(330, 620, _RgDay.x), 0)).g, lerp(0.4, 0.3, _RgDay.x));
@@ -792,6 +842,7 @@ Shader "Hidden/Regraphiced/GI"
             float storm = _RgEvents.y * smoothstep(0.55, 0.95, dot(normalize(v.xz), _RgStorm.xz));
             light *= 1 - 0.85 * storm;
             light += float3(0.75, 0.82, 1) * _RgEvents.z * storm * 0.9 * exp(-8 * (1 - dot(normalize(v.xz), _RgStorm.xz)) - h * 1.5);
+            if (_RgBlast.w + _RgBeamA.w > 0) light += FlashLight(p, 0) * (0.4 + 0.6 * powder);
             float a = 1 - exp(-d * dt * 0.012);
             col += light * a * T;
             seen += t * a * T;
@@ -862,12 +913,13 @@ Shader "Hidden/Regraphiced/GI"
         L = normalize(float3(L.x, max(L.y, 0.03), L.z));
         float c = dot(v, L), phase = 0.55 + 0.45 * min(HG(c, 0.55), 5);
         float3 col = 0; float T = 1, t = 0; bool first = true;
-        far = min(far, 6000);
+        far = min(far, _RgBlast.w > 0 ? length(_RgBlast.xyz - cam) + _RgBlast.w * 1.5 + 3000 : 6000);
+        float top = max(1700, _RgBlast.w > 0 ? _RgBlast.y + _RgBlast.w * 1.3 : 0);
         seen = 0;
         for (int s = 0; s < 56 && t < far && T > 0.02; s++)
         {
             float3 p = cam + v * t;
-            if (p.y > 1700 && v.y >= 0) break;
+            if (p.y > top && v.y >= 0) break;
             float edge = 1e5, rad = 1, along = 0, thick = 0; float3 flame = 0; int at = 0;
             for (int i = 0; i < FIRES; i++)
             {
@@ -890,6 +942,8 @@ Shader "Hidden/Regraphiced/GI"
                 // The explosion: a rolling ball that burns from within and ends as black smoke.
                 float R = _RgBlast.w; float3 q = p - _RgBlast.xyz;
                 float d = length(q * float3(1, 1.15, 1)) - R;
+                // High in the air nothing holds it together: it bursts into uneven lobes.
+                if (_RgHole.w > 0 && d < R * 0.45) d -= R * 1.5 * (tex3Dlod(_RgNoise, float4(q / (R * 2.4) + 0.2, 0)).r - 0.47);
                 if (d - R * 0.3 < edge) { edge = d - R * 0.3; rad = R * 0.45; along = 300; at = -1; }
                 if (!first && d < R * 0.3)
                 {
@@ -913,7 +967,9 @@ Shader "Hidden/Regraphiced/GI"
                 // Oily black at the source, greyer as it thins out.
                 float grey = lerp(0.07, 0.24, saturate(along / 2200));
                 float3 light = (_RgCloudLight.rgb * (1 + 0.6 * _RgDay.z) * sun * phase * 1.5 + _RgCloudSky.rgb * lerp(0.5, 0.85, saturate(p.y / 900))) * grey;
-                light += FireLight(p, 0) * lerp(0.4, 1, _RgCloud.w) * lerp(0.5, 1.2, saturate(along / 500)) * exp(-tau * 0.15);
+                // In the open air the ball shades itself: glowing depths, dark crust.
+                float deep = at < 0 && _RgHole.w > 0 ? 0.03 + 0.5 * pow(saturate(1.05 - length(p - _RgBlast.xyz) / _RgBlast.w), 2) : 1;
+                light += FireLight(p, 0) * deep * lerp(0.4, 1, _RgCloud.w) * lerp(0.5, 1.2, saturate(along / 500)) * exp(-tau * 0.15);
                 float a = 1 - exp(-d * dt);
                 col += (light * a + flame * dt) * T;
                 seen += t * a * T;
@@ -960,7 +1016,12 @@ Shader "Hidden/Regraphiced/GI"
             // Glare around the blast.
             float3 to = _RgBlast.xyz - World(0); float far = length(to);
             float away = acos(clamp(dot(SkyDir(i.uv), to / far), -1, 1)) / (_RgBlast.w / far + 0.02);
-            sum.rgb += float3(1, 0.5, 0.2) * _RgBlastFx.x * _RgBlastFx.x * exp(-away * 0.9) * 1.6;
+            sum.rgb += float3(1, 0.5, 0.2) * _RgBlastFx.x * _RgBlastFx.x * exp(-away * 0.9) * 1.6 * (_RgHole.w > 0 ? 0.35 : 1);
+        }
+        if (_RgBeamA.w + _RgBeamB.w > 0)
+        {
+            float3 v = SkyDir(i.uv);
+            sum.rgb += BeamGlow(World(0), v, eye >= SKY ? 1e5 : eye / dot(v, -normalize(mul((float3x3)_RgCamToWorld, float3(0, 0, 1)))));
         }
         return float4(sum.rgb * tex2Dlod(_RgExposure, 0.5).r, sum.a);
     }
@@ -1204,6 +1265,7 @@ Shader "Hidden/Regraphiced/GI"
                 fire += _RgFireFx[i].z * lerp(0.15, 1, _RgFireSeen[i]) * pow(saturate(dot(r, normalize(d))), 60) * saturate(_RgFire[i].w * _RgFire[i].w * 60 / dot(d, d));
             }
             fire = fire * float3(1, 0.36, 0.09) * 0.7 + FireLight(at, 0) * 0.05 * (0.4 + n.x);
+            if (_RgBeamA.w + _RgBeamB.w > 0) fire += BeamGlow(at, r, 1e5) * 0.35;
             // The shock wave tears a ring of spray off the sea.
             float ring = (length(at.xz - _RgBlast.xz) - _RgBlastFx.z) / 45;
             if (_RgBlastFx.w > 0 && ring < 2) fire += (_RgCloudLight.rgb + _RgCloudSky.rgb) * _RgBlastFx.w * exp(ring > 0 ? -ring * ring * 9 : ring * 0.9) * 0.7 * smoothstep(0.1, 0.5, n.x * n.y);
@@ -1293,7 +1355,7 @@ Shader "Hidden/Regraphiced/GI"
             air = min(air, tex2Dlod(_RgGlow, float4(saturate(p.xy / p.w * 0.5 + 0.5), 0, 6)).rgb);
         }
         // Nor an explosion.
-        air = min(air, _RgBlast.w > 0 ? lerp(0.6, 0.05, _RgCloud.w) : lerp(2, 0.1, _RgCloud.w));
+        air = min(air, lerp(lerp(2, 0.1, _RgCloud.w), lerp(0.6, 0.05, _RgCloud.w), _RgBlast.w > 0 ? saturate(_RgBlastFx.x * 20) : 0));
         float a = (water ? 1 - exp(-sea / 700) : (1 - exp(-dist / 2600)) * exp(-max(cam.y + v.y * dist, 0) / 260)) * _RgSea * _RgMood.x;
         if (open) a = 0;
         // At a low angle the sea mirrors the sky; at dusk the game leaves it green instead.

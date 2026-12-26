@@ -9,6 +9,7 @@ A graphics mod for the original Subnautica (Steam build 83031), built on BepInEx
 - New sky: towering clouds, sunbeams and cloud shadows, sunsets, stars, auroras, storms, optional planet rings
 - An open sea with swell and gusts instead of a repeating pattern, mirroring the sky
 - A burning Aurora: drifting smoke columns, flames that light hull and sea, a bigger explosion and a glowing wreck
+- A more dramatic arrival of the Sunbeam
 - Glowing haze in the deep biomes
 - Silt, bubbles, vehicle wakes, caustics and clearer water
 - Screen-space reflections, sharpening and colour grading

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using HarmonyLib;
 using UnityEngine;
 
 namespace Regraphiced
@@ -67,7 +68,8 @@ namespace Regraphiced
             if (boom) HideBlast();
             mat.SetVector("_RgBlast", boom ? new Vector4(1150 + wind.x * age * 9, 70 + 620 * (1 - Mathf.Exp(-age / 18)), -30 + wind.y * age * 9, size) : Vector4.zero);
             mat.SetVector("_RgBlastFx", boom ? new Vector4(heat * Mathf.Clamp01(age * 6), Mathf.Clamp01(age) * Mathf.InverseLerp(90, 25, age), age * 340, Mathf.Clamp01(1.4f - age / 8)) : Vector4.zero);
-            on = smoke + fire + hot > 0 || boom;
+            bool gun = Gun(mat, on, boom, wind);
+            on = smoke + fire + hot > 0 || boom || gun;
             var cam = MainCamera.camera;
             if (on && cam != null && Time.unscaledTime > nextLook)
             {
@@ -102,7 +104,66 @@ namespace Regraphiced
                 if (top.z > 0) shimmer[i] = new Vector4(top.x, top.y, at[i].w * 1.6f * cam.projectionMatrix.m11 / top.z, seen[i] * Mathf.Min(1, fire) * Mathf.InverseLerp(1200, 500, top.z));
             }
             mat.SetVectorArray("_RgShimmer", shimmer);
-            return smoke + fire > 0 || boom;
+            return smoke + fire > 0 || boom || gun;
+        }
+
+        // The Sunbeam and the alien gun: follows the game's own sequence, which also plays for every Nitrox player at once.
+        static readonly AccessTools.FieldRef<VFXSunbeam, float> clock = AccessTools.FieldRefAccess<VFXSunbeam, float>("animTime");
+        static readonly AccessTools.FieldRef<VFXSunbeam, Transform> blastFx = AccessTools.FieldRefAccess<VFXSunbeam, Transform>("explosionTransform");
+        static readonly AccessTools.FieldRef<VFXSunbeam, Transform> muzzleFx = AccessTools.FieldRefAccess<VFXSunbeam, Transform>("muzzleTransform");
+        static readonly HashSet<string> flat = new HashSet<string> { "xAtmoClouds", "xAtmoCloud", "xAtmoGlow", "xHeavySmk", "xSmk", "xSmkPic", "xSmkChild", "xSmkChild (1)", "xSmallXplos", "xGlow", "xGlowElec", "xSunBeam_BigXplo(Clone)" };
+        static readonly List<Renderer> gunStock = new List<Renderer>();
+        static readonly Vector3 muzzle = new Vector3(489, 129.7f, 1243.9f);
+        static float gunStart = -1e9f;
+        internal static bool GunOn;
+
+        static bool Gun(Material mat, bool on, bool boom, Vector2 wind)
+        {
+            var s = VFXSunbeam.main;
+            if (s == null) gunStart = -1e9f;
+            else if (s.isPlaying) gunStart = Time.time - clock(s);
+            float t = Time.time - gunStart;
+            GunOn = on &= s != null && Plugin.Sunbeam.Value && t < 300;
+            HideGun(on ? s : null);
+            if (!on)
+            {
+                foreach (var n in new[] { "_RgBeamA", "_RgBeamB", "_RgHole" }) mat.SetVector(n, Vector4.zero);
+                return false;
+            }
+            float warm = s.shipApproachDuration, shot = t - warm - s.warmupDuration - s.beamDelay, age = t - warm - s.warmupDuration - s.explosionDelay - 2.1f;
+            float charge = Mathf.Pow(Mathf.Clamp01((t - warm) / (s.warmupDuration + s.beamDelay)), 3) * Mathf.Clamp01(s.beamDuration + 1 - shot);
+            float beam = shot <= 0 ? 0 : shot < s.beamDuration ? Mathf.Clamp01(shot * 8) : Mathf.Exp((s.beamDuration - shot) * 2.5f);
+            float flicker = 0.8f + 0.4f * Mathf.PerlinNoise(t * 23, 0);
+            Vector3 ship = s.targetInitPos, drift = new Vector3(wind.x, 0, wind.y) * Mathf.Max(age, 0) * 10;
+            var tip = Vector3.Lerp(muzzle, ship, shot * 5);
+            mat.SetVector("_RgBeamA", new Vector4(muzzle.x, muzzle.y, muzzle.z, beam < 0.003f ? 0 : beam * flicker));
+            mat.SetVector("_RgBeamB", new Vector4(tip.x, tip.y, tip.z, charge * flicker));
+            if (age <= 0 || boom) { mat.SetVector("_RgHole", Vector4.zero); return true; }
+            float grow = 1 - Mathf.Exp(-age / 2.2f), wave = age * 900;
+            var at = ship + drift;
+            mat.SetVector("_RgBlast", new Vector4(at.x, at.y, at.z, 300 + 2000 * grow + age * 6));
+            // The shock wave needs a few seconds down to the sea, then runs outward.
+            mat.SetVector("_RgBlastFx", new Vector4(1.35f * Mathf.Exp(-age / 6) * Mathf.Clamp01(age * 6), Mathf.Clamp01(age) * Mathf.InverseLerp(250, 60, age),
+                Mathf.Sqrt(Mathf.Max(wave * wave - at.y * at.y, 0)), wave > at.y ? Mathf.Clamp01(1.6f - age / 9) : 0));
+            mat.SetVector("_RgHole", new Vector4(at.x, at.z, 400 + 4200 * (1 - Mathf.Exp(-age / 3)), Mathf.InverseLerp(250, 120, age)));
+            return true;
+        }
+
+        // The flat smoke cards and glow discs of the sequence give way; its ship, sparks, wreckage and lightning stay.
+        internal static void HideGun(VFXSunbeam s)
+        {
+            if (s == null)
+            {
+                foreach (var r in gunStock) if (r != null) r.enabled = true;
+                gunStock.Clear();
+                return;
+            }
+            foreach (var top in new[] { blastFx(s), muzzleFx(s) })
+            {
+                if (top == null || gunStock.Any(r => r != null && r.transform.IsChildOf(top))) continue;
+                foreach (var r in top.GetComponentsInChildren<Renderer>(true))
+                    if (r.enabled && flat.Contains(r.name)) { r.enabled = false; gunStock.Add(r); }
+            }
         }
 
         // The game's fireball and its flat smoke clouds give way to the new one; its sparks, wreckage and splashes stay.

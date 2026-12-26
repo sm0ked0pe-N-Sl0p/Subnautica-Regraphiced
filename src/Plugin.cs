@@ -15,7 +15,7 @@ namespace Regraphiced
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled, Taa, Aces, Gi, Look;
         internal static ConfigEntry<float> ShipSmoke, ShipFire, HotWreck, Embers;
-        internal static ConfigEntry<bool> Explosion, SoftFire;
+        internal static ConfigEntry<bool> Explosion, Sunbeam, SoftFire;
         internal static ConfigEntry<float> GiRadius, GiThickness, GiIntensity, AoPower, AoRadius, AoDirect, GiScale, ProbeIntensity,
             SunShafts, LampShafts, ShaftMotion, ShaftContrast, Sharpness, Contrast, Vibrance, LivingGlow, Vignette, Grain, SplitTone,
             Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, RingBrightness, Reflections, CloudShadows, CloudBeams, DeepGlow;
@@ -94,6 +94,7 @@ namespace Regraphiced
             ShipFire = Range("Ship", "Fire", 1f, 0f, 3f, "Large flames on the Aurora and their light on hull, smoke and sea. 0 = the game's own.");
             HotWreck = Range("Ship", "GlowingWreck", 1f, 0f, 3f, "Burnt metal of the wreck still glows after the explosion.");
             Embers = Range("Ship", "Embers", 1f, 0f, 3f, "Sparks rising from the fires and ash drifting down near the ship.");
+            Sunbeam = Config.Bind("Ship", "Sunbeam", true, "Light, a larger blast and torn clouds when the Sunbeam arrives.");
             Explosion = Config.Bind("Ship", "Explosion", true, "A larger fireball, light on everything around and a shock wave across the sea when the Aurora blows up.");
             SoftFire = Config.Bind("Ship", "SoftFire", true, "Smoke and fire without hard edges where they touch walls and water. Applies everywhere, not only on the Aurora.");
             Reflections = Range("Reflections", "Strength", 1f, 0f, 2f, "Screen reflections on metal and wet surfaces. 0 = the game's own.");

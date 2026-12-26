@@ -171,7 +171,7 @@ namespace Regraphiced
             HideCloudCards(Plugin.GiActive && Plugin.Sky.Value && Plugin.Clouds.Value > 0);
             HidePaintedClouds(Plugin.GiActive && Plugin.Sky.Value && Plugin.Clouds.Value > 0 && Plugin.CinematicDay.Value);
             HideBanks(Plugin.GiActive && attached && skyOn);
-            if (!Plugin.GiActive) ShipFx.HideStock(false);
+            if (!Plugin.GiActive) { ShipFx.HideStock(false); ShipFx.HideGun(null); }
             if (Plugin.GiActive) { BoostPlayerLights(); ShadowPlayerLights(); }
             bool off = Plugin.GiActive && Plugin.SunShafts.Value > 0;
             if (stockShafts != null && off != stockShaftsOff)
@@ -330,7 +330,7 @@ namespace Regraphiced
                 noClouds.Apply();
             }
             // The Sunbeam event lights the painted clouds, and the rocket ending drives the sky itself.
-            hide &= sky.rocketTrajectoryHelper == null && (VFXSunbeam.main == null || VFXSunbeam.main.GetCloudsColor() == Color.black);
+            hide &= sky.rocketTrajectoryHelper == null && (VFXSunbeam.main == null || ShipFx.GunOn || VFXSunbeam.main.GetCloudsColor() == Color.black);
             var want = hide ? noClouds : sky.cloudsTexture;
             var map = WaterSurface.Get() != null && WaterSurface.Get().sky != null ? WaterSurface.Get().sky.m_skymapMaterial : null;
             foreach (var m in new[] { sky.SkyboxMaterial, map })
@@ -1017,6 +1017,7 @@ namespace Regraphiced
             HidePaintedClouds(false);
             HideBanks(false);
             ShipFx.HideStock(false);
+            ShipFx.HideGun(null);
             if (stockShaftsOff && stockShafts != null) stockShafts.enabled = true;
             stockShaftsOff = false;
         }

@@ -51,6 +51,7 @@ namespace Regraphiced
             Slider(p, t, "Glowing wreck", Plugin.HotWreck);
             Slider(p, t, "Embers and ash", Plugin.Embers);
             Toggle(p, t, "Bigger explosion", Plugin.Explosion);
+            Toggle(p, t, "Cinematic Sunbeam arrival", Plugin.Sunbeam);
             Toggle(p, t, "Soft edges on fire and smoke", Plugin.SoftFire);
 
             p.AddHeading(t, "Performance");
