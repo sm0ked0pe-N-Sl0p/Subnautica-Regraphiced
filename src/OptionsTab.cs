@@ -37,6 +37,7 @@ namespace Regraphiced
             Toggle(p, t, "New sky", Plugin.Sky);
             Slider(p, t, "3D clouds", Plugin.Clouds);
             Toggle(p, t, "Planet rings", Plugin.PlanetRings);
+            Slider(p, t, "Ring brightness", Plugin.RingBrightness);
             Slider(p, t, "Auroras, storms, shooting stars", Plugin.RareEvents);
 
             p.AddHeading(t, "Performance");

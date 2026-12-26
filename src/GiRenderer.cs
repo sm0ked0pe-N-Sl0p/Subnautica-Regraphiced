@@ -14,7 +14,7 @@ namespace Regraphiced
         enum Pass { Depth, Capture, Trace, Temporal, Blur, Apply, SunShafts, Lamps, ShaftBlur, Add, Copy, Grade, Debug, Surface, Ambient, Mood, Exposure, Snow, Clouds, Sky, SeaHaze, LampMap, Reflect, ReflectTemporal, ReflectApply, Living }
 
         static int Id(string s) => Shader.PropertyToID(s);
-        static readonly int In = Id("_RgIn"), Copied = Id("_RgCopy"), TraceId = Id("_RgTrace"), Hist = Id("_RgHist"),
+        static readonly int In = Id("_RgIn"), Copied = Id("_RgCopy"), Bank = Id("_RgBank"), TraceId = Id("_RgTrace"), Hist = Id("_RgHist"),
             HistMeta = Id("_RgHistMeta"), Scene = Id("_RgScene"), DepthId = Id("_RgDepth"), Step = Id("_RgStep"),
             BlurA = Id("_RgBlurA"), BlurB = Id("_RgBlurB"), Glow = Id("_RgGlow"), Fogged = Id("_RgFogged"),
             SunShadow = Id("_RgSunShadow"), Copy1 = Id("_RgCopy1"), Copy2 = Id("_RgCopy2"), ExposureId = Id("_RgExposure"), Cookie = Id("_RgCookie"), Shafts = Id("_RgShafts"),
@@ -95,8 +95,8 @@ namespace Regraphiced
         int exposureFlip;
         bool cardsHidden;
         float nextCards;
-        Renderer islandHaze;
-        MaterialPropertyBlock hazeTint;
+        Renderer[] banks = new Renderer[0];
+        float nextBanks;
         Renderer[] cloudCards = new Renderer[0];
         float lampRoom = 1, beamDrift;
         readonly RenderTexture[] clouds = new RenderTexture[2];
@@ -155,6 +155,7 @@ namespace Regraphiced
             UpdateShadows(Plugin.GiActive);
             StyleSurface(Plugin.GiActive && Plugin.SurfaceStyle.Value);
             HideCloudCards(Plugin.GiActive && Plugin.Sky.Value && Plugin.Clouds.Value > 0);
+            HideBanks(Plugin.GiActive && attached && skyOn);
             if (Plugin.GiActive) { BoostPlayerLights(); ShadowPlayerLights(); }
             bool off = Plugin.GiActive && Plugin.SunShafts.Value > 0;
             if (stockShafts != null && off != stockShaftsOff)
@@ -292,14 +293,23 @@ namespace Regraphiced
         // Cloud pictures standing on the horizon. They draw after the sky pass, so at dusk they'd stay in stock colours.
         void HideCloudCards(bool hide)
         {
-            // The haze around the floating island stays: it hides the island on purpose.
             if (hide == cardsHidden || hide && Time.unscaledTime < nextCards) return;
             nextCards = Time.unscaledTime + 5;
             if (hide) cloudCards = FindObjectsOfType<Renderer>().Where(r => r.enabled && r.sharedMaterial != null && r.sharedMaterial.name.StartsWith("x_CloudsHorizon")).ToArray();
             foreach (var r in cloudCards) if (r != null) r.enabled = !hide;
-            if (hide) islandHaze = FindObjectsOfType<Renderer>().FirstOrDefault(r => r.sharedMaterial != null && r.sharedMaterial.name.StartsWith("x_CloudsIslandHaze"));
-            else if (islandHaze != null) islandHaze.SetPropertyBlock(null);
             cardsHidden = hide && cloudCards.Length > 0;
+        }
+
+        // The cloud bank that hides an island on purpose. The game draws it after the sky pass, in stock sky colours,
+        // so the sky pass takes only its shape and paints it like the other clouds.
+        void HideBanks(bool hide)
+        {
+            if (hide && !banks.Any(r => r != null) && Time.unscaledTime >= nextBanks)
+            {
+                nextBanks = Time.unscaledTime + 5;
+                banks = FindObjectsOfType<Renderer>().Where(r => r.enabled && r.sharedMaterial != null && r.sharedMaterial.name.StartsWith("x_CloudsIslandHaze")).ToArray();
+            }
+            foreach (var r in banks) if (r != null && r.enabled == hide) r.enabled = !hide;
         }
 
         void StyleSurface(bool on)
@@ -392,14 +402,8 @@ namespace Regraphiced
             mat.SetVector("_RgCloudLight", Color.Lerp(sunLight, new Color(0.05f, 0.035f, 0.03f), night));
             mat.SetVector("_RgCloudSky", Color.Lerp(air, new Color(0.006f, 0.009f, 0.016f), night));
             mat.SetFloat("_RgSea", Plugin.HorizonHaze.Value);
-            mat.SetFloat("_RgRings", Plugin.PlanetRings.Value ? 1 : 0);
+            mat.SetFloat("_RgRings", Plugin.PlanetRings.Value ? Plugin.RingBrightness.Value : 0);
             RareEvents();
-            if (islandHaze != null)
-            {
-                hazeTint = hazeTint ?? new MaterialPropertyBlock();
-                hazeTint.SetColor("_Color", Color.Lerp(Color.white, new Color(1, 0.62f, 0.55f), low));
-                islandHaze.SetPropertyBlock(hazeTint);
-            }
         }
 
         void UpdateStyle(Vector3 pos)
@@ -690,11 +694,25 @@ namespace Regraphiced
                 gi.SetGlobalTexture(CloudHist, clouds[prev]);
                 if (Plugin.Clouds.Value > 0) Draw(gi, clouds[cur], Pass.Clouds);
                 gi.SetGlobalTexture(CloudId, clouds[cur]);
+                gi.GetTemporaryRT(Bank, fullW, fullH, 0, FilterMode.Point, hdr, RenderTextureReadWrite.Linear);
+                gi.SetRenderTarget(Bank);
+                gi.ClearRenderTarget(false, true, Color.clear);
+                gi.SetViewProjectionMatrices(cam.worldToCameraMatrix, cam.projectionMatrix);
+                float near = 1e6f;
+                foreach (var r in banks)
+                {
+                    if (r == null || r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    gi.DrawRenderer(r, r.sharedMaterial, 0, 0);
+                    near = Mathf.Min(near, Mathf.Sqrt(r.bounds.SqrDistance(cam.transform.position)));
+                }
+                gi.SetGlobalTexture(Bank, Bank);
+                mat.SetFloat("_RgBankNear", near);
                 gi.GetTemporaryRT(Copied, fullW, fullH, 0, FilterMode.Point, hdr, RenderTextureReadWrite.Linear);
                 gi.Blit(BuiltinRenderTextureType.CameraTarget, Copied);
                 gi.SetGlobalTexture(In, Copied);
                 Draw(gi, BuiltinRenderTextureType.CameraTarget, Pass.Sky);
                 gi.ReleaseTemporaryRT(Copied);
+                gi.ReleaseTemporaryRT(Bank);
             }
 
             late.Clear();
@@ -864,6 +882,7 @@ namespace Regraphiced
             UpdateShadows(false);
             StyleSurface(false);
             HideCloudCards(false);
+            HideBanks(false);
             if (stockShaftsOff && stockShafts != null) stockShafts.enabled = true;
             stockShaftsOff = false;
         }

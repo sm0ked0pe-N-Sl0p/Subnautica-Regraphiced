@@ -6,10 +6,11 @@ rm -rf "$O" "$W"; mkdir -p "$O" "$W"; rm -rf "$G/regraphiced/update" "$G/regraph
 "$P/build.sh" >/dev/null; "$P/package.sh" >/dev/null
 Z=$P/dist/Regraphiced-update.zip; cp "$Z" "$W/"
 sum=${BAD_SUM:-$(sha256sum "$Z" | cut -d' ' -f1)}
-echo "{\"tag_name\":\"v1.0.0\",\"assets\":[{\"name\":\"Regraphiced-update.zip\",\"browser_download_url\":\"http://127.0.0.1:18999/Regraphiced-update.zip\",\"digest\":\"sha256:$sum\"}]}" > "$W/latest"
+V=$(sed -n 's/.*const string Version = "\(.*\)".*/\1/p' "$P/src/Plugin.cs")
+echo "{\"tag_name\":\"v$V\",\"assets\":[{\"name\":\"Regraphiced-update.zip\",\"browser_download_url\":\"http://127.0.0.1:18999/Regraphiced-update.zip\",\"digest\":\"sha256:$sum\"}]}" > "$W/latest"
 new=$(sha256sum < "$G/plugins/Regraphiced/Regraphiced.dll")
-sed -i 's/Version = "1.0.0"/Version = "0.9.0"/' "$P/src/Plugin.cs"
-trap 'sed -i "s/Version = \"0.9.0\"/Version = \"1.0.0\"/" "$P/src/Plugin.cs"; kill $S 2>/dev/null || true' EXIT
+sed -i "s/Version = \"$V\"/Version = \"0.9.0\"/" "$P/src/Plugin.cs"
+trap 'sed -i "s/Version = \"0.9.0\"/Version = \"$V\"/" "$P/src/Plugin.cs"; kill $S 2>/dev/null || true' EXIT
 python3 -m http.server 18999 --bind 127.0.0.1 -d "$W" >/dev/null 2>&1 & S=$!
 "$P/build.sh" >/dev/null
 export REGRAPHICED_MENU=update REGRAPHICED_SHOTS="Z:$O" REGRAPHICED_UPDATE_URL=http://127.0.0.1:18999/latest PULSE_SERVER=none

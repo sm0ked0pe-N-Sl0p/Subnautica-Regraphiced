@@ -603,7 +603,8 @@ Shader "Hidden/Regraphiced/GI"
     }
 
     // ---- Sky: volumetric clouds, sunset, sun disc, stars, planet glow, sea haze
-    sampler2D _RgClouds, _RgCloudHist;
+    sampler2D _RgClouds, _RgCloudHist, _RgBank;
+    float _RgBankNear;               // no cloud bank is closer than this
     float4 _RgSkySun;                // direction to the sun, clouds on
     float4 _RgPlanet;                // direction to the planet, cosine of its angular radius
     float4 _RgCloud;                 // coverage, wind time, sunset strength, night strength
@@ -715,11 +716,24 @@ Shader "Hidden/Regraphiced/GI"
 
     float Hash1(float3 p) { p = frac(p * 0.3183099 + 0.1); p *= 17; return frac(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 
+    // The game's cloud bank around an island: its shape, lit like the other clouds. Solid, so nothing shines through.
+    float3 CloudBank(float3 c, float2 uv, float eye, float3 v)
+    {
+        float a = eye > _RgBankNear ? smoothstep(0.04, 0.6, tex2Dlod(_RgBank, float4(uv, 0, 0)).a) : 0;
+        if (a <= 0) return c;
+        float low = _RgCloud.z, toLight = saturate(dot(v, _RgCloud.w > 0.5 ? _RgPlanet.xyz : _RgSkySun.xyz));
+        float puff = smoothstep(0.35, 0.7, tex3Dlod(_RgNoise, float4(v * 2.5, 0)).g * 0.6 + tex3Dlod(_RgNoise, float4(v * 7, 0)).g * 0.4);
+        // Thin edges let the light behind them glow.
+        float3 col = _RgCloudSky.rgb * (0.7 + 0.3 * puff) + _RgCloudLight.rgb * (lerp(0.2, 0.45, puff) + 0.6 * (1 - a) * pow(toLight, 6)) * lerp(1, 0.6, low);
+        return lerp(c, col, a);
+    }
+
     float4 Sky(v2f i) : SV_Target
     {
         float3 c = tex2Dlod(_RgIn, float4(i.uv, 0, 0)).rgb;
-        if (EyeRaw(i.uv) < SKY) return float4(c, 1);
+        float eye = EyeRaw(i.uv);
         float3 v = SkyDir(i.uv), S = _RgSkySun.xyz;
+        if (eye < SKY) return float4(CloudBank(c, i.uv, eye, v), 1);
         float up = max(v.y, 0), toSun = saturate(dot(v, S)), low = _RgCloud.z, night = _RgCloud.w;
         float3 vh = normalize(float3(v.x, 0, v.z)), sh = normalize(float3(S.x, 1e-3, S.z));
         float side = saturate(dot(vh, sh) * 0.5 + 0.5);
@@ -772,8 +786,9 @@ Shader "Hidden/Regraphiced/GI"
                 float dens = (0.3 + 0.55 * smoothstep(0.2, 0.55, broad)) * (0.75 + 0.25 * smoothstep(0.35, 0.75, fine)) * smoothstep(1.3, 1.42, rr) * smoothstep(3, 2.3, rr);
                 dens *= 1 - 0.85 * smoothstep(0.03, 0.01, abs(rr - 2.05));    // one clean gap
                 float3 tone = lerp(float3(1, 0.62, 0.55), float3(0.62, 0.78, 1), smoothstep(0.35, 0.7, tex3Dlod(_RgNoise, float4(rr * 0.8, 0.6, 0.4, 0)).g));
-                float3 lit = tone * lerp(lerp(0.5, 0.42, low), 0.05, night);
-                c = lerp(c, lit + c * 0.35, dens * _RgRings * lerp(0.4, 0.75, max(low, night)));
+                // At night the planet itself lights them, most of all close in.
+                float3 lit = tone * lerp(lerp(0.5, 0.42, low), 0.14, night) + float3(1, 0.5, 0.22) * night * 0.3 * exp(-(rr - 1.3) * 1.6);
+                c = lerp(c, lit * _RgRings + c * 0.35, dens * lerp(0.4, 0.75, max(low, night)));
             }
         }
 
@@ -818,7 +833,7 @@ Shader "Hidden/Regraphiced/GI"
             float bank = _RgEvents.y * smoothstep(0.55, 0.95, dot(normalize(v.xz), _RgStorm.xz)) * smoothstep(0.7, 0.1, v.y);
             c = c * (1 - 0.6 * bank) * cl.a + cl.rgb;
         }
-        return float4(c, 1);
+        return float4(CloudBank(c, i.uv, 1e6, v), 1);
     }
 
     // Light from the sun or planet broken up by waves: a glittering path below it, scattered light elsewhere.
