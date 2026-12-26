@@ -11,7 +11,7 @@ namespace Regraphiced
     // and the fog would absorb them again over the whole distance to the surface behind them.
     class GiRenderer : MonoBehaviour
     {
-        enum Pass { Depth, Capture, Trace, Temporal, Blur, Apply, SunShafts, Lamps, ShaftBlur, Add, Copy, Grade, Debug, Surface, Ambient, Mood, Exposure, Snow, Clouds, Sky, SeaHaze, LampMap, Reflect, ReflectTemporal, ReflectApply, Living, DomeClouds, DomeSky }
+        enum Pass { Depth, Capture, Trace, Temporal, Blur, Apply, SunShafts, Lamps, ShaftBlur, Add, Copy, Grade, Debug, Surface, Ambient, Mood, Exposure, Snow, Clouds, Sky, SeaHaze, LampMap, Reflect, ReflectTemporal, ReflectApply, Living, DomeClouds, DomeSky, CloudShadeMap }
 
         static int Id(string s) => Shader.PropertyToID(s);
         static readonly int In = Id("_RgIn"), Copied = Id("_RgCopy"), Bank = Id("_RgBank"), TraceId = Id("_RgTrace"), Hist = Id("_RgHist"),
@@ -69,7 +69,7 @@ namespace Regraphiced
             { "screenSpaceInternalReflectionFlatness", 0.8f },
             { "screenSpaceReflectionNumSteps", 28 },
             { "screenSpaceReflectionMaxDistance", 56f },
-            { "displacementTextureFoamAmountMultiplier", 8f },
+            { "displacementTextureFoamAmountMultiplier", 14f },
         };
         readonly Dictionary<string, object> stockSurface = new Dictionary<string, object>();
         WaterSurface styledSurface;
@@ -103,9 +103,12 @@ namespace Regraphiced
         float lampRoom = 1, beamDrift;
         readonly RenderTexture[] clouds = new RenderTexture[2];
         readonly RenderTexture[] dome = new RenderTexture[2];
-        RenderTexture domeSky;
-        bool domeOn, domeReady;
+        RenderTexture domeSky, cloudShade;
+        const float ShadeReach = 12000;
+        bool domeOn, domeReady, shadeReady, drawShade;
         int domeStep;
+        Vector2 shadeAt;
+        Vector3 shadeSun;
         // The sky picture the water reads, or null for the game's own.
         internal RenderTexture WaterSky => domeOn && domeReady ? domeSky : null;
         readonly RenderTexture[] refl = new RenderTexture[2];
@@ -424,6 +427,8 @@ namespace Regraphiced
             // From below, the sky still shows through the surface a good way down.
             domeOn = on && pos.y > -150 && paintedHidden;
             night = 0;
+            mat.SetVector("_RgShadeAt", Vector4.zero);
+            mat.SetVector("_RgSkyFx", new Vector4(0, 0, Plugin.SurfaceStyle.Value ? 1 : 0));
             mat.SetFloat("_RgDomeOn", !domeOn ? 0 : domeReady ? 1 : 2);
             if (!domeOn) domeReady = false;
             if (!skyOn && !domeOn) return;
@@ -450,6 +455,21 @@ namespace Regraphiced
             mat.SetVector("_RgDay", new Vector4(cinematic, cinematic > 0 ? 4300 : 2300, cinematic * (1 - night) * (1 - low), cinematic > 0 ? 24000 : 9000));
             mat.SetFloat("_RgSea", Plugin.HorizonHaze.Value);
             mat.SetFloat("_RgRings", Plugin.PlanetRings.Value ? Plugin.RingBrightness.Value : 0);
+            if (cover > 0)
+            {
+                // Redrawn every fourth frame, on a grid fixed to the world so the shadows don't crawl.
+                if (!shadeReady || Time.frameCount % (pos.y < 0 ? 16 : 4) == 0)
+                {
+                    float step = ShadeReach / 256;
+                    shadeAt = new Vector2(Mathf.Round(pos.x / step) * step, Mathf.Round(pos.z / step) * step);
+                    shadeSun = new Vector3(s.x, Mathf.Max(s.y, 0.12f), s.z).normalized;
+                    drawShade = shadeReady = true;
+                }
+                mat.SetVector("_RgShadeSun", shadeSun);
+                bool inside = Player.main != null && Player.main.IsInside();
+                mat.SetVector("_RgShadeAt", new Vector4(shadeAt.x, shadeAt.y, ShadeReach, Mathf.Max(0.001f, Plugin.CloudShadows.Value * (1 - night) * Mathf.InverseLerp(-140, -60, pos.y))));
+                mat.SetVector("_RgSkyFx", new Vector4(inside ? 0 : Plugin.CloudBeams.Value, inside ? 0 : 0.5f * Plugin.CloudShadows.Value, Plugin.SurfaceStyle.Value ? 1 : 0));
+            }
             RareEvents();
             if (!skyOn) night = 0;
         }
@@ -737,6 +757,14 @@ namespace Regraphiced
                 gi.ReleaseTemporaryRT(Copied);
                 gi.ReleaseTemporaryRT(BlurA);
             }
+            if (drawShade)
+            {
+                gi.SetGlobalTexture("_RgNoise", noise);
+                gi.Blit(BuiltinRenderTextureType.None, cloudShade, mat, (int)Pass.CloudShadeMap);
+                gi.GenerateMips(cloudShade);
+                drawShade = false;
+            }
+            Shader.SetGlobalTexture("_RgCloudShade", cloudShade);
             var map = WaterSurface.Get() != null && WaterSurface.Get().sky != null ? WaterSurface.Get().sky.m_skymapMaterial : null;
             if (domeOn && map != null)
             {
@@ -891,6 +919,7 @@ namespace Regraphiced
             depth.filterMode = FilterMode.Point;
             scene = Make(fullW / 2, fullH / 2, hdr, true);
             result = Make(fullW, fullH, hdr);
+            cloudShade = Make(512, 512, RenderTextureFormat.R8, true);
             domeSky = Make(1024, 1024, hdr, true);
             shafts = Make(w, h, hdr);
             living = Make(fullW, fullH, RenderTextureFormat.R8);
@@ -935,7 +964,9 @@ namespace Regraphiced
             var all = new List<RenderTexture> { scene, depth, result, living, shafts, glow, fogged, noise, lampMaps };
             all.AddRange(clouds);
             all.AddRange(dome);
+            shadeReady = false;
             all.Add(domeSky);
+            all.Add(cloudShade);
             domeReady = false;
             all.AddRange(refl);
             all.AddRange(hist);

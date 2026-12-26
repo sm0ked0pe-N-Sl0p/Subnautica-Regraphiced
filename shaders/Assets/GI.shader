@@ -281,6 +281,17 @@ Shader "Hidden/Regraphiced/GI"
         return _RgSunShadow.SampleCmpLevelZero(sampler_RgSunShadow, s.xy, s.z);
     }
 
+    // How much the clouds block the sun, as a map of the sea around the camera.
+    sampler2D _RgCloudShade;
+    float4 _RgShadeAt;               // centre x and z, half size, strength (0 = off)
+    float4 _RgShadeSun;              // direction the map was made for
+    float CloudBlock(float3 w)
+    {
+        float2 q = (w.xz - _RgShadeSun.xz / _RgShadeSun.y * w.y - _RgShadeAt.xy) / _RgShadeAt.z;
+        return tex2Dlod(_RgCloudShade, float4(q * 0.5 + 0.5, 0, 1.6)).r * smoothstep(1, 0.8, max(abs(q.x), abs(q.y)));
+    }
+    float CloudShade(float3 w) { return _RgShadeAt.w > 0 ? CloudBlock(w) * _RgShadeAt.w : 0; }
+
     float3 CausticTex(float3 w, float mip)
     {
         return tex2Dlod(_RgCookie, float4(mul(_RgWorldToSun, float4(w, 1)).xy * _RgSunDir.w + 0.5, 0, mip)).rgb / 0.14;
@@ -313,10 +324,10 @@ Shader "Hidden/Regraphiced/GI"
             float3 w = o + rd * t * maxd;
             if (w.y > 0) continue;
             float3 beam = Beam(w);
-            if (any(beam > 0)) sum += beam * SunVisible(w) * Absorb(t * maxd - w.y / max(-_RgSunDir.y, 0.2)) * dt;
+            if (any(beam > 0)) sum += beam * (1 - 0.75 * CloudShade(w)) * SunVisible(w) * Absorb(t * maxd - w.y / max(-_RgSunDir.y, 0.2)) * dt;
         }
         float3 hit = World(view);
-        float reach = eye < 150 && hit.y < 0 ? SunVisible(hit + WorldNormal(i.uv) * (0.05 + eye * 0.004)) : 0;
+        float reach = eye < 150 && hit.y < 0 ? SunVisible(hit + WorldNormal(i.uv) * (0.05 + eye * 0.004)) * (1 - CloudShade(hit)) : 0;
         return float4(sum * phase * _RgSunColor.rgb * _RgScatter.rgb * _RgShaft.x * _RgWater.w, reach);
     }
 
@@ -521,6 +532,8 @@ Shader "Hidden/Regraphiced/GI"
         // Eases in over the first metre and a half, so breaking the surface isn't a hard switch.
         float under = smoothstep(0.1, 1.5, depth);
         float3 m = lerp(1, bright * _RgHazeTint.rgb, haze * _RgMood.x * under);
+        // A cloud passing over dims the shallows, less and less with depth.
+        m *= 1 - 0.4 * CloudShade(o + v * min(dist, 80)) * exp(-depth / 70) * under;
         // Glowing life keeps its own colour and shines through the haze a little.
         m = lerp(m, max(1.2, Lum(m)), LivingAt(i.uv) * _RgMood.x * under);
         return float4(m * expo, 1);
@@ -614,6 +627,7 @@ Shader "Hidden/Regraphiced/GI"
     float4 _RgCloud;                 // coverage, wind time, sunset strength, night strength
     float4 _RgCloudLight;            // light on the clouds (rgb)
     float4 _RgCloudSky;              // sky light on the clouds (rgb)
+    float4 _RgSkyFx;                 // sunbeams under the clouds, shade on sea and land, sea style, -
     float _RgSea;                    // haze over the sea
     float _RgRings;
     float4 _RgEvents;                // aurora curtains, storm, lightning, shooting star
@@ -803,6 +817,15 @@ Shader "Hidden/Regraphiced/GI"
         return c;
     }
 
+    // Seen from sea level along the sunlight; everything lower or higher slides along it.
+    float4 CloudShadeMap(v2f_img i) : SV_Target
+    {
+        float3 at = float3(_RgShadeAt.x, 0, _RgShadeAt.y) + float3(i.uv.x * 2 - 1, 0, i.uv.y * 2 - 1) * _RgShadeAt.z;
+        float d = 0;
+        for (int j = 0; j < 6; j++) d += CloudDensity(at + _RgShadeSun.xyz * (lerp(CLOUD_LOW, CLOUD_HIGH, 0.04 + j * 0.1) / _RgShadeSun.y), false);
+        return 1 - exp(-d * 1.2);
+    }
+
     // What the water mirrors, and what shows through it from below.
     float4 DomeSky(v2f_img i) : SV_Target
     {
@@ -934,9 +957,12 @@ Shader "Hidden/Regraphiced/GI"
         float3 r = reflect(v, normalize(float3(slope.x, 1, slope.y)));
         float3 S = _RgSkySun.xyz, M = _RgPlanet.xyz;
         float near = smoothstep(8, 60, dist);
+        // Finer facets for the hard sparkle of a high sun.
+        float3 sharp = lerp(n * 0.5, tex3Dlod(_RgNoise, float4(w / 5.5, _RgTime * 0.16, 0)).rgb, 0.5);
         float sun = pow(saturate(dot(r, S)), 90) * _RgCloud.z * smoothstep(-0.03, 0.02, S.y);
         float moon = smoothstep(0.75, 1, dot(r, M)) * _RgCloud.w * smoothstep(-0.1, 0.1, M.y);
         return (float3(1, 0.42, 0.13) * sun * 1.3 + float3(1, 0.36, 0.14) * moon * 0.05 + float3(0.35, 0.4, 0.8) * _RgCloud.w * 0.004
+            + float3(1, 0.93, 0.8) * _RgDay.z * _RgSkyFx.z * 9 * pow(saturate(dot(reflect(v, normalize(float3((sharp.x - 0.5) * 0.9, 1, (sharp.y - 0.5) * 0.9))), S)), 220) * exp(-dist / 900)
             + float3(1, 0.45, 0.18) * _RgCloud.z * pow(1 - saturate(-v.y), 6) * (0.4 + 0.6 * smoothstep(-0.2, 0.9, dot(normalize(v.xz), normalize(S.xz)))) * saturate(0.5 + slope.x * 2) * 0.12) * near;
     }
 
@@ -948,7 +974,7 @@ Shader "Hidden/Regraphiced/GI"
         float along = dot(v, -normalize(mul((float3x3)_RgCamToWorld, float3(0, 0, 1))));
         float eye = EyeRaw(i.uv), dist = eye / along, sea = v.y < 0 ? cam.y / -v.y : 1e6;
         bool water = sea < dist;
-        if (!water && eye >= SKY) return 0;
+        bool open = !water && eye >= SKY;
         // Darkest of a few heights: a fire or the sun on the horizon must not smear into a vertical line.
         float3 air = 100;
         for (int k = 0; k < 3; k++)
@@ -957,10 +983,34 @@ Shader "Hidden/Regraphiced/GI"
             air = min(air, tex2Dlod(_RgGlow, float4(saturate(p.xy / p.w * 0.5 + 0.5), 0, 6)).rgb);
         }
         float a = (water ? 1 - exp(-sea / 700) : (1 - exp(-dist / 2600)) * exp(-max(cam.y + v.y * dist, 0) / 260)) * _RgSea * _RgMood.x;
+        if (open) a = 0;
         // At a low angle the sea mirrors the sky; at dusk the game leaves it green instead.
         if (water) a = max(a, _RgCloud.z * 0.6 * pow(1 - saturate(-v.y), 5) * _RgMood.x * smoothstep(5, 60, sea));
-        float3 light = water ? SeaLight(v, cam + v * sea, sea) * (1 - a) : 0;
-        return float4((air * a + light) * tex2Dlod(_RgExposure, 0.5).r, a);
+        // By day it also picks up the bright air low down, so it doesn't run out into one flat blue.
+        if (water) a = max(a, _RgDay.z * _RgSkyFx.z * 0.4 * pow(1 - saturate(-v.y), 9) * smoothstep(40, 400, sea));
+        float shade = open || _RgShadeAt.w <= 0 ? 0 : CloudBlock(cam + v * min(sea, dist)) * _RgSkyFx.y * (1 - _RgCloud.w) * (1 - 0.5 * _RgCloud.z) * exp(-min(sea, dist) / 12000);
+        float3 light = water ? SeaLight(v, cam + v * sea, sea) * (1 - a) * (1 - shade) : 0;
+        if (water && _RgSkyFx.z > 0)
+        {
+            // Gusts darken the sea in broad, soft patches.
+            float2 at = (cam + v * sea).xz, drift = _RgTime * float2(2.2, 1.3);
+            float gust = tex3Dlod(_RgNoise, float4((at + drift) / 900, 0.4, 0)).r * 0.6 + tex3Dlod(_RgNoise, float4((at + drift * 0.6) / 230, 0.7, 0)).r * 0.4;
+            float rough = smoothstep(0.25, 0.7, gust);
+            shade = 1 - (1 - shade) * (1 - 0.4 * rough * smoothstep(40, 300, sea) * exp(-sea / 5000) * _RgSkyFx.z);
+        }
+        // Sunbeams: haze below the clouds lights up where the sun gets through and stays dim where it doesn't.
+        if (_RgSkyFx.x > 0 && _RgShadeAt.w > 0 && _RgCloud.w < 1)
+        {
+            float reach = min(min(sea, dist), min((CLOUD_LOW - cam.y) / max(v.y, 1e-3), 10000)), lit = 0;
+            float jitter = IGN(i.pos.xy + 5.588238 * fmod(_RgFrame, 64));
+            for (int k = 0; k < 14; k++) lit += 1 - CloudBlock(cam + v * reach * (k + jitter) / 14);
+            lit /= 14;
+            float toSun = min(HG(dot(v, _RgSkySun.xyz), 0.7), 5) * 0.2;
+            float fog = (1 - exp(-reach / 3500)) * _RgSkyFx.x * (1 - _RgCloud.w);
+            light += _RgCloudLight.rgb * fog * lit * lit * (0.02 + 0.4 * toSun);
+            shade = 1 - (1 - shade) * (1 - saturate(fog * (1 - lit) * (0.35 + 0.8 * toSun)));
+        }
+        return float4((air * a * (1 - shade) + light) * tex2Dlod(_RgExposure, 0.5).r, 1 - (1 - a) * (1 - shade));
     }
 
     // ---- Reflections: one ray per half-size pixel, averaged over frames
@@ -1233,6 +1283,10 @@ Shader "Hidden/Regraphiced/GI"
         Pass { CGPROGRAM
             #pragma vertex vert_img
             #pragma fragment DomeSky
+            ENDCG }
+        Pass { CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment CloudShadeMap
             ENDCG }
     }
 }

@@ -16,7 +16,7 @@ namespace Regraphiced
         internal static ConfigEntry<bool> Enabled, Taa, Aces, Gi, Look;
         internal static ConfigEntry<float> GiRadius, GiThickness, GiIntensity, AoPower, AoRadius, AoDirect, GiScale, ProbeIntensity,
             SunShafts, LampShafts, ShaftMotion, ShaftContrast, Sharpness, Contrast, Vibrance, LivingGlow, Vignette, Grain, SplitTone,
-            Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, RingBrightness, Reflections;
+            Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, RingBrightness, Reflections, CloudShadows, CloudBeams;
         internal static ConfigEntry<int> TextureMinFps;
         internal static ConfigEntry<bool> SurfaceStyle, SharpTextures, Sky, CinematicDay, PlanetRings, MakeTextures, CheckUpdates;
         internal static float StockBloom = -1;
@@ -80,6 +80,8 @@ namespace Regraphiced
             Sky = Config.Bind("Sky", "Enabled", true, "Sunset colour, sun disc, stars, planet glow and planet-shine at night.");
             Clouds = Range("Sky", "VolumetricClouds", 0.55f, 0f, 1f, "Cover of the added 3D clouds. 0 = only the game's own.");
             CinematicDay = Config.Bind("Sky", "CinematicDay", true, "Towering clouds with shadows on the sea, a deeper blue sky and a sunlit planet by day. Replaces the game's painted clouds.");
+            CloudShadows = Range("Sky", "CloudShadows", 1f, 0f, 1.5f, "How much passing clouds dim the sea, the land and the water below.");
+            CloudBeams = Range("Sky", "CloudBeams", 1f, 0f, 3f, "Sunbeams through gaps in the clouds, above water.");
             HorizonHaze = Range("Sky", "HorizonHaze", 0.8f, 0f, 1f, "Haze that softens the horizon and distant land.");
             PlanetRings = Config.Bind("Sky", "PlanetRings", false, "Rings around the planet. Not part of the game's own look.");
             RingBrightness = Range("Sky", "RingBrightness", 1f, 0f, 3f, "Brightness of the planet's rings, when they are on.");
