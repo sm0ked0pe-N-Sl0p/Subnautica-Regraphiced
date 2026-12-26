@@ -1,3 +1,5 @@
+![A ringed planet, an aurora and a shooting star over the burning Aurora at night, mirrored in the sea](docs/night.jpg)
+
 # Regraphiced
 
 A graphics mod for the original Subnautica (Steam build 83031), built on BepInEx.
