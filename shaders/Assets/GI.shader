@@ -20,7 +20,7 @@ Shader "Hidden/Regraphiced/GI"
     float4 _MainTex_TexelSize;
     sampler2D_float _RgDepth;     // linear eye depth with mips; sky = 5000
     sampler2D _RgScene;           // lit opaque colour before fog, half res with mips
-    sampler2D _RgTrace, _RgHist, _RgIn, _RgGlow, _RgFogged;
+    sampler2D _RgTrace, _RgHist, _RgIn, _RgGlow, _RgFogged, _RgExposure;
     sampler2D_float _RgHistMeta;  // x = view depth, y = accumulated frames
     float4 _RgSize;               // GI buffer w, h, 1/w, 1/h
     float4 _RgProj;               // P00, P11, P02, P12 of the (jittered) projection
@@ -403,7 +403,11 @@ Shader "Hidden/Regraphiced/GI"
                 sum += _RgLampColor[l].rgb * att * Phase(dot(-rd, d / dl)) * Absorb(t + dl) * dt;
             }
         }
-        return float4(sum * _RgScatter.rgb * _RgShaft.y, 0);
+        // Looking straight into a lamp piles up light without end; hold it to a strong glow, and leave dimmer beams as they are.
+        sum *= _RgScatter.rgb * _RgShaft.y;
+        float over = Lum(sum) * tex2Dlod(_RgExposure, 0.5).r / 0.3;
+        sum /= sqrt(1 + over * over);
+        return float4(sum, 0);
     }
 
     float4 ShaftBlur(v2f i) : SV_Target
@@ -428,7 +432,7 @@ Shader "Hidden/Regraphiced/GI"
     float4 _RgFloor;                 // light that keeps nearby shapes visible, per biome
     float _RgBelow;                  // 1 where light comes from below: the lava zone
     float4 _RgAdapt;                 // blend per frame, highest exposure
-    sampler2D _RgCopy1, _RgCopy2, _RgExposure, _RgLivingMask;
+    sampler2D _RgCopy1, _RgCopy2, _RgLivingMask;
     float _RgLiving;
 
     // Marks what glows by itself (plants, creatures, screens), so water colouring can leave it alone.

@@ -273,6 +273,17 @@ namespace Regraphiced
         // Spot lights near the camera are torches and headlights. Changed only while rendering.
         internal string LampReport() => $"room={lampRoom:F2} lamps=" + string.Join(",", lamps.Where(l => l.light != null).Select(l => $"{l.light.name}:{l.light.intensity:F1}/{l.light.range:F0}"));
 
+        // Held, worn, or on what we are piloting: not the headlights of another player or a parked vehicle.
+        static bool IsOurs(Transform light)
+        {
+            var player = Player.main;
+            if (player == null) return true;
+            var ride = player.GetVehicle();
+            var sub = player.GetCurrentSub();
+            return light.IsChildOf(player.transform) || light.IsChildOf(MainCamera.camera.transform)
+                || ride != null && light.IsChildOf(ride.transform) || sub != null && light.IsChildOf(sub.transform);
+        }
+
         void BoostPlayerLights()
         {
             // Water eats most of the light, so the lamps are stronger, but not against a wall right in front.
@@ -283,7 +294,7 @@ namespace Regraphiced
             foreach (var l in lamps)
             {
                 var light = l.light;
-                if (light == null || light.type != LightType.Spot || (light.transform.position - cam.transform.position).sqrMagnitude > 100) continue;
+                if (light == null || light.type != LightType.Spot || (light.transform.position - cam.transform.position).sqrMagnitude > 100 || !IsOurs(light.transform)) continue;
                 boosted.Add(new KeyValuePair<Light, Vector2>(light, new Vector2(light.intensity, light.range)));
                 light.intensity *= 1 + k;
                 light.range *= 1 + 0.5f * k;
@@ -294,7 +305,7 @@ namespace Regraphiced
         void HideCloudCards(bool hide)
         {
             if (hide == cardsHidden || hide && Time.unscaledTime < nextCards) return;
-            nextCards = Time.unscaledTime + 5;
+            if (hide) nextCards = Time.unscaledTime + 5;
             if (hide) cloudCards = FindObjectsOfType<Renderer>().Where(r => r.enabled && r.sharedMaterial != null && r.sharedMaterial.name.StartsWith("x_CloudsHorizon")).ToArray();
             foreach (var r in cloudCards) if (r != null) r.enabled = !hide;
             cardsHidden = hide && cloudCards.Length > 0;
@@ -530,7 +541,8 @@ namespace Regraphiced
                     bool spot = l.light.type == LightType.Spot;
                     // Looking down a beam from its source fills the view with haze, so worn lights glow far less.
                     c *= Mathf.Lerp(0.12f, 1, (Vector3.Distance(t.position, pos) - 1.5f) / 4);
-                    c *= spot ? 2 : 0.35f * glowGain;   // headlight and torch beams should read clearly, small glows stay small
+                    // Our own beams should read clearly. Other headlights can point at us, and small glows stay small.
+                    c *= !spot ? 0.35f * glowGain : IsOurs(t) ? 2 : 0.3f;
                     float outer = Mathf.Cos(l.light.spotAngle * 0.5f * Mathf.Deg2Rad);
                     int map = shadowed.FindIndex(s => s.light == l.light);
                     lampShadow[n] = new Vector4(map, 1 / Mathf.Tan(l.light.spotAngle * 0.5f * Mathf.Deg2Rad));
