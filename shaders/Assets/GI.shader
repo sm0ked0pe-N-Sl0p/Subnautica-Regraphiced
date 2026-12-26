@@ -622,7 +622,8 @@ Shader "Hidden/Regraphiced/GI"
     float4x4 _RgCloudPrev;           // last frame's rotation-only view projection
 
     #define CLOUD_LOW 900.0
-    #define CLOUD_HIGH 2300.0
+    #define CLOUD_HIGH _RgDay.y
+    float4 _RgDay;                   // cinematic day on, cloud ceiling, same but only while the sun is high, farthest cloud
 
     float3 SkyDir(float2 uv) { return normalize(mul((float3x3)_RgCamToWorld, ViewPos(uv, 1))); }
 
@@ -635,16 +636,22 @@ Shader "Hidden/Regraphiced/GI"
         // Large open and crowded regions, so the sky isn't evenly dotted.
         float region = tex3Dlod(_RgNoise, float4(p.xz / 30000, 0.31, 0).xzyw).r;
         float2 away = normalize(p.xz - _WorldSpaceCameraPos.xz + 1e-3);
-        float cover = saturate(_RgCloud.x + (region - 0.45) * 0.5 + _RgEvents.y * 0.6 * smoothstep(0.55, 0.95, dot(away, _RgStorm.xz)));
+        float cover = saturate(_RgCloud.x + _RgDay.x * (0.2 - 0.25 * _RgCloud.w) + (region - 0.45) * lerp(0.5, 0.8, _RgDay.x) + _RgEvents.y * 0.6 * smoothstep(0.55, 0.95, dot(away, _RgStorm.xz)));
+        // Some regions grow towers, the rest stay low.
+        float grow = tex3Dlod(_RgNoise, float4(p.xz / 17000 + 0.23, 0.77, 0).xzyw).r;
+        float tower = smoothstep(0.4, 0.58, grow) * _RgDay.x * (1 - _RgCloud.w);    // nights stay clear for the stars
+        cover = saturate(cover + tower * 0.15);
+        h /= lerp(1, lerp(0.3, 1, tower), _RgDay.x);
+        if (h >= 1) return 0;
         // Flat bases, rounded tops.
-        shape *= smoothstep(0, 0.08, h) * (1 - smoothstep(0.25, 1, h) * 0.75);
+        shape *= smoothstep(0, 0.08, h) * (1 - smoothstep(0.25, 1, h) * lerp(0.75, 0.5, _RgDay.x));
         float d = saturate((shape - (1 - cover)) / max(cover, 0.05));
         if (d <= 0) return 0;
         // Billows eat into the edges; without the finest ones close up it reads as cotton wool.
-        float n = tex3Dlod(_RgNoise, float4(p / 1500 + float3(0, _RgCloud.y * 0.0012, 0), 0)).g;
-        if (fine) n = n * 0.6 + tex3Dlod(_RgNoise, float4(p / 330, 0)).g * 0.4;
+        float n = tex3Dlod(_RgNoise, float4(p / lerp(1500, 2600, _RgDay.x) + float3(0, _RgCloud.y * 0.0012, 0), 0)).g;
+        if (fine) n = lerp(n, tex3Dlod(_RgNoise, float4(p / lerp(330, 620, _RgDay.x), 0)).g, lerp(0.4, 0.3, _RgDay.x));
         n = saturate((n - 0.35) / 0.35);   // cell noise bunches around its middle
-        return saturate((d - (1 - n) * 0.5 * (1 - d * 0.6)) * 4);
+        return saturate((d - (1 - n) * 0.5 * (1 - d * 0.6)) * lerp(4, 8, _RgDay.x));
     }
 
     float HG(float c, float g) { float k = 1 + g * g - 2 * g * c; return (1 - g * g) / (k * sqrt(k)); }
@@ -667,35 +674,35 @@ Shader "Hidden/Regraphiced/GI"
         return sum / 20 * 2.2 * smoothstep(0.04, 0.2, v.y) * _RgEvents.x;
     }
 
-    float4 Clouds(v2f i) : SV_Target
+    // Colour in rgb, what still shows through in a.
+    float4 March(float3 v, float2 px)
     {
-        // Only where some sky shows near this half-size pixel.
-        float2 e = _RgSize.zw;
-        if (max(max(EyeRaw(i.uv), EyeRaw(i.uv + e)), max(EyeRaw(i.uv - e), EyeRaw(i.uv + e * float2(1, -1)))) < SKY) return float4(0, 0, 0, 1);
-        float3 v = SkyDir(i.uv);
         if (v.y < 0.015) return float4(0, 0, 0, 1);
         float3 cam = World(0);
-        float t0 = (CLOUD_LOW - cam.y) / v.y, t1 = min((CLOUD_HIGH - cam.y) / v.y, t0 + 9000);
-        const int N = 30;
-        float dt = (t1 - t0) / N, t = t0 + dt * frac(IGN(i.pos.xy) + _RgFrame * 0.61803399);
+        float t0 = (CLOUD_LOW - cam.y) / v.y, t1 = min((CLOUD_HIGH - cam.y) / v.y, t0 + _RgDay.w);
+        // Long steps through clear air, short ones inside a cloud.
+        float big = (t1 - t0) / 24, dt = big / 4, t = t0 + big * frac(IGN(px) + _RgFrame * 0.61803399);
+        int clear = 9; float seen = 0, reach = lerp(26, 42, _RgDay.x);
         float3 L = _RgCloud.w > 0.5 ? _RgPlanet.xyz : _RgSkySun.xyz;
         L.y = max(L.y, 0.02); L = normalize(L);
         float c = dot(v, L);
-        float phase = lerp(HG(c, -0.15), HG(c, 0.45), 0.35) * 0.5 + 0.45;
+        float phase = lerp(HG(c, -0.15), HG(c, 0.45), 0.35) * 0.5 + 0.45 + _RgDay.x * min(HG(c, 0.8), 6) * 0.12;
         float3 col = 0; float T = 1;
-        for (int s = 0; s < N && T > 0.02; s++, t += dt)
+        for (int s = 0; s < 64 && T > 0.02 && t < t1; s++)
         {
             float3 p = cam + v * t;
             float d = CloudDensity(p, true);
-            if (d <= 0) continue;
+            if (d <= 0) { clear++; t += clear > 4 ? big : dt; continue; }
+            if (clear > 4) { clear = 0; t -= big - dt; continue; }    // back to where the cloud may begin
+            clear = 0;
             float tau = 0;
-            for (int k = 1; k <= 5; k++) tau += CloudDensity(p + L * (k * k * 26.0), k < 3) * (2 * k - 1) * 26;
-            tau *= 0.013;
+            for (int k = 1; k <= 5; k++) tau += CloudDensity(p + L * (k * k * reach), k < 3) * (2 * k - 1) * reach;
+            tau *= lerp(0.013, 0.022, _RgDay.x);
             // Light that has bounced around inside fades much more slowly than the direct beam.
             float sun = exp(-tau) + 0.35 * exp(-tau * 0.22);
             float powder = 1 - 0.6 * exp(-d * 9);
             float h = saturate((p.y - CLOUD_LOW) / (CLOUD_HIGH - CLOUD_LOW));
-            float3 light = _RgCloudLight.rgb * sun * phase * powder + _RgCloudSky.rgb * (0.45 + 0.55 * h);
+            float3 light = _RgCloudLight.rgb * (1 + 0.6 * _RgDay.z) * sun * phase * powder + _RgCloudSky.rgb * lerp(0.45 + 0.55 * h, 0.16 + 1.1 * h, _RgDay.x);
             // A low sun reaches the undersides; a storm is dark until lightning fills it from within.
             light += _RgCloudLight.rgb * _RgCloud.z * (1 - h) * (0.25 + 0.75 * saturate(c)) * 0.55;
             float storm = _RgEvents.y * smoothstep(0.55, 0.95, dot(normalize(v.xz), _RgStorm.xz));
@@ -703,19 +710,53 @@ Shader "Hidden/Regraphiced/GI"
             light += float3(0.75, 0.82, 1) * _RgEvents.z * storm * 0.9 * exp(-8 * (1 - dot(normalize(v.xz), _RgStorm.xz)) - h * 1.5);
             float a = 1 - exp(-d * dt * 0.012);
             col += light * a * T;
+            seen += t * a * T;
             T *= 1 - a;
+            t += dt;
         }
         // Far clouds sink into the sky behind them.
-        float air = exp(-t0 / 26000) * smoothstep(0.015, 0.06, v.y);
+        float air = exp(-lerp(t0, seen / max(1 - T, 1e-3), _RgDay.x * step(T, 0.999)) / 26000) * smoothstep(0.015, 0.06, v.y);
         float4 now = float4(col * air, lerp(1, T, air));
         // The planet hides them. In truth they hang in our air, but in front of it they look like a smear.
-        if (_RgEvents.x > 0) now.rgb += Curtains(v, IGN(i.pos.yx)) * now.a * smoothstep(0, -0.004, dot(v, _RgPlanet.xyz) - _RgPlanet.w);
+        if (_RgEvents.x > 0) now.rgb += Curtains(v, IGN(px.yx)) * now.a * smoothstep(0, -0.004, dot(v, _RgPlanet.xyz) - _RgPlanet.w);
+        return now;
+    }
+
+    // The whole sky as the game maps it for the water: a disc with the zenith in the middle and the horizon at radius 1.
+    sampler2D _RgDome;
+    float _RgDomeStep;
+    float _RgDomeOn;                 // 0 off, 1 running, 2 first frame
+    float3 DomeDir(float2 uv) { float2 p = (uv - 0.5) * 2.2; float k = dot(p, p); return float3(2 * p.x, 1 - k, 2 * p.y) / (1 + k); }
+    float4 Dome(float3 v) { return tex2Dlod(_RgDome, float4(v.xz / (1 + max(v.y, 0)) / 2.2 + 0.5, 0, 0)); }
+
+    float4 DomeClouds(v2f_img i) : SV_Target
+    {
+        float4 old = tex2Dlod(_MainTex, float4(i.uv, 0, 0));
+        uint2 b = uint2(i.pos.xy) / 8;
+        bool first = _RgDomeOn > 1.5;
+        // An eighth of the tiles per frame.
+        if (!first && ((b.x + 3 * b.y) & 7) != ((uint)_RgDomeStep & 7)) return old;
+        float4 now = March(DomeDir(i.uv), i.pos.xy);
+        return first ? now : lerp(old, now, 0.2);
+    }
+
+    float4 Clouds(v2f i) : SV_Target
+    {
+        // Only where some sky shows near this half-size pixel.
+        float2 e = _RgSize.zw;
+        float far = max(EyeRaw(i.uv), max(max(EyeRaw(i.uv + e), EyeRaw(i.uv - e)), max(EyeRaw(i.uv + e * float2(1, -1)), EyeRaw(i.uv + e * float2(-1, 1)))));
+        // Marked as unknown, not as clear sky: else whatever covered this pixel leaves a cloudless trail when it moves away.
+        // Far below 0, so that even a blend with a known neighbour reads as unknown.
+        if (far < SKY) return float4(0, 0, 0, -64);
+        float3 v = SkyDir(i.uv);
+        float4 now = March(v, i.pos.xy);
 
         float4 q = mul(_RgCloudPrev, float4(v, 0));
         float2 puv = q.xy / q.w * 0.5 + 0.5;
-        if (_RgReset > 0.5 || q.w <= 0 || any(puv != saturate(puv))) return now;
-        float4 old = tex2Dlod(_RgCloudHist, float4(puv, 0, 0));
-        return lerp(old == old ? old : now, now, 0.07);
+        float4 old = _RgReset > 0.5 || q.w <= 0 || any(puv != saturate(puv)) ? -1 : tex2Dlod(_RgCloudHist, float4(puv, 0, 0));
+        if (old.a >= 0) return lerp(old, now, 0.07);    // also false for NaN
+        // Just came into view: start from the finished clouds of the dome, not from one frame's noise.
+        return _RgDomeOn > 0 ? lerp(Dome(v), now, 0.1) : now;
     }
 
     float Hash1(float3 p) { p = frac(p * 0.3183099 + 0.1); p *= 17; return frac(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -736,13 +777,10 @@ Shader "Hidden/Regraphiced/GI"
         return lerp(c, col, a);
     }
 
-    float4 Sky(v2f i) : SV_Target
+    float3 SkyTint(float3 c, float3 v)
     {
-        float3 c = tex2Dlod(_RgIn, float4(i.uv, 0, 0)).rgb;
-        float eye = EyeRaw(i.uv);
-        float3 v = SkyDir(i.uv), S = _RgSkySun.xyz;
-        if (eye < SKY) return float4(CloudBank(c, i.uv, eye, v), 1);
-        float up = max(v.y, 0), toSun = saturate(dot(v, S)), low = _RgCloud.z, night = _RgCloud.w;
+        float3 S = _RgSkySun.xyz;
+        float up = max(v.y, 0), toSun = saturate(dot(v, S)), low = _RgCloud.z;
         float3 vh = normalize(float3(v.x, 0, v.z)), sh = normalize(float3(S.x, 1e-3, S.z));
         float side = saturate(dot(vh, sh) * 0.5 + 0.5);
 
@@ -753,6 +791,37 @@ Shader "Hidden/Regraphiced/GI"
         c = lerp(c, l * float3(1.45, 0.7, 0.68) + float3(0.26, 0.09, 0.075), rose * low * 0.7);
         c = lerp(c, l * float3(0.95, 0.75, 1.25) + float3(0.02, 0.012, 0.05), (1 - gold) * (1 - rose) * low * 0.5);
         c += float3(1, 0.45, 0.13) * low * (pow(toSun, 10) * 0.4 + pow(toSun, 90) * 0.8);
+
+        // Day: deep blue overhead, turquoise haze low down, warm light around the sun.
+        if (_RgDay.z > 0)
+        {
+            l = Lum(c);
+            float3 deep = l * float3(0.22, 0.8, 2.1), haze = l * float3(0.62, 1.08, 1.3) + float3(0.02, 0.09, 0.1);
+            c = lerp(c, lerp(deep * 0.75, haze, exp(-up * 5)), 0.75 * _RgDay.z);
+            c += float3(1, 0.8, 0.5) * _RgDay.z * (pow(toSun, 8) * 0.07 + pow(toSun, 60) * 0.22);
+        }
+        return c;
+    }
+
+    // What the water mirrors, and what shows through it from below.
+    float4 DomeSky(v2f_img i) : SV_Target
+    {
+        float3 c = tex2Dlod(_MainTex, float4(i.uv, 0, 0)).rgb, v = DomeDir(i.uv);
+        // From below, the game brightens this picture a lot, so clouds need headroom to keep their shape.
+        float below = smoothstep(0.5, -0.5, World(0).y);
+        c = lerp(c, SkyTint(c, v), 1 - 0.5 * below);
+        float4 cl = tex2Dlod(_RgDome, float4(i.uv, 0, 0));
+        return float4(saturate(c * cl.a + cl.rgb * lerp(1, float3(0.46, 0.54, 0.64), below)), 1);    // the game's own picture stops at 1 too
+    }
+
+    float4 Sky(v2f i) : SV_Target
+    {
+        float3 c = tex2Dlod(_RgIn, float4(i.uv, 0, 0)).rgb;
+        float eye = EyeRaw(i.uv);
+        float3 v = SkyDir(i.uv), S = _RgSkySun.xyz;
+        if (eye < SKY) return float4(CloudBank(c, i.uv, eye, v), 1);
+        float toSun = saturate(dot(v, S)), low = _RgCloud.z, night = _RgCloud.w;
+        c = SkyTint(c, v);
 
         // Planet: sharper, with a day and a night side and a thin atmosphere on the lit limb.
         float3 M = _RgPlanet.xyz;
@@ -773,6 +842,17 @@ Shader "Hidden/Regraphiced/GI"
             // At dusk it turns solid: rose where the sun still reaches it, deep blue in its own shadow.
             float mark = clamp(Lum(tex2Dlod(_RgIn, float4(i.uv, 0, 0)).rgb) / (Lum(soft) + 0.01), 0.45, 1.8);
             c = lerp(c, lerp(float3(0.035, 0.09, 0.2), float3(0.85, 0.3, 0.33), smoothstep(-0.05, 0.8, dot(N, S))) * mark, disc * low * low * 0.6 * smoothstep(0, 0.25, v.y));
+        }
+        if (disc > 0 && _RgDay.z > 0)
+        {
+            // By day only its lit side stands out; the rest is lost in the bright air in front of it.
+            // Cloud belts bent by slow swirls. The game's own surface is too faint by day to build on.
+            float3 q = N + (tex3Dlod(_RgNoise, float4(N * 0.35 + 0.1, 0)).rgb - 0.5) * 0.55;
+            float lat = dot(q, normalize(float3(0.35, 0.9, 0.1)));
+            float bands = tex3Dlod(_RgNoise, float4(lat * 0.9, 0.3, 0.6, 0)).r * 0.7 + tex3Dlod(_RgNoise, float4(q * float3(0.5, 1.6, 0.5), 0)).r * 0.3;
+            float mark = 0.75 + 0.5 * smoothstep(0.3, 0.65, tex3Dlod(_RgNoise, float4(q * float3(1.2, 3.5, 1.2) + 0.4, 0)).r);
+            float lit = smoothstep(-0.1, 0.9, dot(N, S));
+            c = lerp(c, c * 0.8 + lerp(float3(0.6, 0.62, 0.68), float3(1.25, 1.0, 0.82), smoothstep(0.38, 0.56, bands)) * lit * mark, disc * _RgDay.z * 0.85 * smoothstep(0.02, 0.3, v.y));
         }
         float rim = disc * pow(edge, 6) + (1 - disc) * exp(-max(ang, 0) * 70);
         c += lerp(float3(0.35, 0.6, 1) * 0.12, float3(1, 0.5, 0.22) * 0.09, max(night, low * 0.6)) * rim * lerp(0.3, 1, day);
@@ -838,6 +918,7 @@ Shader "Hidden/Regraphiced/GI"
         if (_RgSkySun.w > 0)
         {
             float4 cl = tex2Dlod(_RgClouds, float4(i.uv, 0, 0));
+            if (cl.a < 0) cl = float4(0, 0, 0, 1);
             float bank = _RgEvents.y * smoothstep(0.55, 0.95, dot(normalize(v.xz), _RgStorm.xz)) * smoothstep(0.7, 0.1, v.y);
             c = c * (1 - 0.6 * bank) * cl.a + cl.rgb;
         }
@@ -1144,6 +1225,14 @@ Shader "Hidden/Regraphiced/GI"
         Pass { CGPROGRAM
             #pragma vertex vert
             #pragma fragment Living
+            ENDCG }
+        Pass { CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment DomeClouds
+            ENDCG }
+        Pass { CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment DomeSky
             ENDCG }
     }
 }

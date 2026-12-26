@@ -11,7 +11,7 @@ namespace Regraphiced
     // and the fog would absorb them again over the whole distance to the surface behind them.
     class GiRenderer : MonoBehaviour
     {
-        enum Pass { Depth, Capture, Trace, Temporal, Blur, Apply, SunShafts, Lamps, ShaftBlur, Add, Copy, Grade, Debug, Surface, Ambient, Mood, Exposure, Snow, Clouds, Sky, SeaHaze, LampMap, Reflect, ReflectTemporal, ReflectApply, Living }
+        enum Pass { Depth, Capture, Trace, Temporal, Blur, Apply, SunShafts, Lamps, ShaftBlur, Add, Copy, Grade, Debug, Surface, Ambient, Mood, Exposure, Snow, Clouds, Sky, SeaHaze, LampMap, Reflect, ReflectTemporal, ReflectApply, Living, DomeClouds, DomeSky }
 
         static int Id(string s) => Shader.PropertyToID(s);
         static readonly int In = Id("_RgIn"), Copied = Id("_RgCopy"), Bank = Id("_RgBank"), TraceId = Id("_RgTrace"), Hist = Id("_RgHist"),
@@ -95,11 +95,19 @@ namespace Regraphiced
         int exposureFlip;
         bool cardsHidden;
         float nextCards;
+        Texture2D noClouds;
+        bool paintedHidden;
         Renderer[] banks = new Renderer[0];
         float nextBanks;
         Renderer[] cloudCards = new Renderer[0];
         float lampRoom = 1, beamDrift;
         readonly RenderTexture[] clouds = new RenderTexture[2];
+        readonly RenderTexture[] dome = new RenderTexture[2];
+        RenderTexture domeSky;
+        bool domeOn, domeReady;
+        int domeStep;
+        // The sky picture the water reads, or null for the game's own.
+        internal RenderTexture WaterSky => domeOn && domeReady ? domeSky : null;
         readonly RenderTexture[] refl = new RenderTexture[2];
         RenderTexture noise;
         Matrix4x4 prevSkyVP;
@@ -155,6 +163,7 @@ namespace Regraphiced
             UpdateShadows(Plugin.GiActive);
             StyleSurface(Plugin.GiActive && Plugin.SurfaceStyle.Value);
             HideCloudCards(Plugin.GiActive && Plugin.Sky.Value && Plugin.Clouds.Value > 0);
+            HidePaintedClouds(Plugin.GiActive && Plugin.Sky.Value && Plugin.Clouds.Value > 0 && Plugin.CinematicDay.Value);
             HideBanks(Plugin.GiActive && attached && skyOn);
             if (Plugin.GiActive) { BoostPlayerLights(); ShadowPlayerLights(); }
             bool off = Plugin.GiActive && Plugin.SunShafts.Value > 0;
@@ -301,6 +310,26 @@ namespace Regraphiced
             }
         }
 
+        // The skybox has clouds painted on. They'd hide the 3D ones, so an empty picture takes their place in memory.
+        void HidePaintedClouds(bool hide)
+        {
+            var sky = uSkyManager.main;
+            if (sky == null || sky.SkyboxMaterial == null) return;
+            if (noClouds == null)
+            {
+                noClouds = new Texture2D(1, 1, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+                noClouds.SetPixel(0, 0, Color.clear);
+                noClouds.Apply();
+            }
+            // The Sunbeam event lights the painted clouds, and the rocket ending drives the sky itself.
+            hide &= sky.rocketTrajectoryHelper == null && (VFXSunbeam.main == null || VFXSunbeam.main.GetCloudsColor() == Color.black);
+            var want = hide ? noClouds : sky.cloudsTexture;
+            var map = WaterSurface.Get() != null && WaterSurface.Get().sky != null ? WaterSurface.Get().sky.m_skymapMaterial : null;
+            foreach (var m in new[] { sky.SkyboxMaterial, map })
+                if (m != null && m.GetTexture("_CloudsTexture") != want) m.SetTexture("_CloudsTexture", want);
+            paintedHidden = hide;
+        }
+
         // Cloud pictures standing on the horizon. They draw after the sky pass, so at dusk they'd stay in stock colours.
         void HideCloudCards(bool hide)
         {
@@ -390,9 +419,14 @@ namespace Regraphiced
         {
             var sky = uSkyManager.main;
             // The rocket ending drives the sky itself. Below 30 m none of it can be seen.
-            skyOn = sky != null && Plugin.Sky.Value && pos.y > -30 && sky.rocketTrajectoryHelper == null;
+            bool on = sky != null && Plugin.Sky.Value && sky.rocketTrajectoryHelper == null;
+            skyOn = on && pos.y > -30;
+            // From below, the sky still shows through the surface a good way down.
+            domeOn = on && pos.y > -150 && paintedHidden;
             night = 0;
-            if (!skyOn) return;
+            mat.SetFloat("_RgDomeOn", !domeOn ? 0 : domeReady ? 1 : 2);
+            if (!domeOn) domeReady = false;
+            if (!skyOn && !domeOn) return;
             view.SetColumn(3, new Vector4(0, 0, 0, 1));
             var vp = proj * view;
             mat.SetMatrix("_RgCloudPrev", reset ? vp : prevSkyVP);
@@ -412,9 +446,12 @@ namespace Regraphiced
             var air = Color.Lerp(new Color(0.34f, 0.45f, 0.62f), new Color(0.13f, 0.07f, 0.12f), low);
             mat.SetVector("_RgCloudLight", Color.Lerp(sunLight, new Color(0.05f, 0.035f, 0.03f), night));
             mat.SetVector("_RgCloudSky", Color.Lerp(air, new Color(0.006f, 0.009f, 0.016f), night));
+            float cinematic = Plugin.CinematicDay.Value && cover > 0 ? 1 : 0;
+            mat.SetVector("_RgDay", new Vector4(cinematic, cinematic > 0 ? 4300 : 2300, cinematic * (1 - night) * (1 - low), cinematic > 0 ? 24000 : 9000));
             mat.SetFloat("_RgSea", Plugin.HorizonHaze.Value);
             mat.SetFloat("_RgRings", Plugin.PlanetRings.Value ? Plugin.RingBrightness.Value : 0);
             RareEvents();
+            if (!skyOn) night = 0;
         }
 
         void UpdateStyle(Vector3 pos)
@@ -700,6 +737,27 @@ namespace Regraphiced
                 gi.ReleaseTemporaryRT(Copied);
                 gi.ReleaseTemporaryRT(BlurA);
             }
+            var map = WaterSurface.Get() != null && WaterSurface.Get().sky != null ? WaterSurface.Get().sky.m_skymapMaterial : null;
+            if (domeOn && map != null)
+            {
+                gi.SetGlobalTexture("_RgNoise", noise);
+                // Under water it is only seen through waves, so it can lag further behind.
+                if (!domeReady || skyOn && cam.transform.position.y > 0 || Time.frameCount % 3 == 0)
+                {
+                    mat.SetFloat("_RgDomeStep", ++domeStep);
+                    gi.Blit(dome[domeStep & 1], dome[domeStep + 1 & 1], mat, (int)Pass.DomeClouds);
+                }
+                gi.SetGlobalTexture("_RgDome", dome[domeStep + 1 & 1]);
+                if (!domeReady || Time.frameCount % (cam.transform.position.y > 0 ? 4 : 12) == 0)
+                {
+                    gi.GetTemporaryRT(Copied, domeSky.width, domeSky.height, 0, FilterMode.Bilinear, hdr, RenderTextureReadWrite.Linear);
+                    gi.Blit(BuiltinRenderTextureType.None, Copied, map);
+                    gi.Blit(Copied, domeSky, mat, (int)Pass.DomeSky);
+                    gi.GenerateMips(domeSky);
+                    gi.ReleaseTemporaryRT(Copied);
+                }
+                domeReady = true;
+            }
             if (skyOn)
             {
                 gi.SetGlobalTexture("_RgNoise", noise);
@@ -820,6 +878,7 @@ namespace Regraphiced
             {
                 hist[i] = Make(w, h, hdr);
                 clouds[i] = Make(w, h, hdr);
+                dome[i] = Make(768, 768, hdr);
                 refl[i] = Make(w, h, hdr);
                 meta[i] = Make(w, h, RenderTextureFormat.RGFloat);
                 meta[i].filterMode = FilterMode.Point;
@@ -832,6 +891,7 @@ namespace Regraphiced
             depth.filterMode = FilterMode.Point;
             scene = Make(fullW / 2, fullH / 2, hdr, true);
             result = Make(fullW, fullH, hdr);
+            domeSky = Make(1024, 1024, hdr, true);
             shafts = Make(w, h, hdr);
             living = Make(fullW, fullH, RenderTextureFormat.R8);
             glow = Make(fullW / 2, fullH / 2, hdr, true);
@@ -874,6 +934,9 @@ namespace Regraphiced
         {
             var all = new List<RenderTexture> { scene, depth, result, living, shafts, glow, fogged, noise, lampMaps };
             all.AddRange(clouds);
+            all.AddRange(dome);
+            all.Add(domeSky);
+            domeReady = false;
             all.AddRange(refl);
             all.AddRange(hist);
             all.AddRange(meta);
@@ -894,6 +957,7 @@ namespace Regraphiced
             UpdateShadows(false);
             StyleSurface(false);
             HideCloudCards(false);
+            HidePaintedClouds(false);
             HideBanks(false);
             if (stockShaftsOff && stockShafts != null) stockShafts.enabled = true;
             stockShaftsOff = false;

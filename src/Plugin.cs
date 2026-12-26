@@ -18,7 +18,7 @@ namespace Regraphiced
             SunShafts, LampShafts, ShaftMotion, ShaftContrast, Sharpness, Contrast, Vibrance, LivingGlow, Vignette, Grain, SplitTone,
             Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, RingBrightness, Reflections;
         internal static ConfigEntry<int> TextureMinFps;
-        internal static ConfigEntry<bool> SurfaceStyle, SharpTextures, Sky, PlanetRings, MakeTextures, CheckUpdates;
+        internal static ConfigEntry<bool> SurfaceStyle, SharpTextures, Sky, CinematicDay, PlanetRings, MakeTextures, CheckUpdates;
         internal static float StockBloom = -1;
         internal static ConfigEntry<int> GiHistory, LampShadows;
         internal const string Version = "1.0.1";
@@ -79,6 +79,7 @@ namespace Regraphiced
             LeafLight = Range("Mood", "LeafLight", 1f, 0f, 3f, "Sunlight glowing through kelp and plants.");
             Sky = Config.Bind("Sky", "Enabled", true, "Sunset colour, sun disc, stars, planet glow and planet-shine at night.");
             Clouds = Range("Sky", "VolumetricClouds", 0.55f, 0f, 1f, "Cover of the added 3D clouds. 0 = only the game's own.");
+            CinematicDay = Config.Bind("Sky", "CinematicDay", true, "Towering clouds with shadows on the sea, a deeper blue sky and a sunlit planet by day. Replaces the game's painted clouds.");
             HorizonHaze = Range("Sky", "HorizonHaze", 0.8f, 0f, 1f, "Haze that softens the horizon and distant land.");
             PlanetRings = Config.Bind("Sky", "PlanetRings", false, "Rings around the planet. Not part of the game's own look.");
             RingBrightness = Range("Sky", "RingBrightness", 1f, 0f, 3f, "Brightness of the planet's rings, when they are on.");
@@ -173,6 +174,17 @@ namespace Regraphiced
     static class StockReflectionPatch
     {
         static void Postfix(ref bool __result) => __result &= !(Plugin.GiActive && Plugin.Reflections.Value > 0);
+    }
+
+    // The game gives the water a tiny sky picture with the painted clouds on it.
+    [HarmonyPatch(typeof(uSky.uSkymapRenderer), "GetSkyTexture")]
+    static class WaterSkyPatch
+    {
+        static void Postfix(ref RenderTexture __result)
+        {
+            var ours = Plugin.GiActive && GiRenderer.Main != null ? GiRenderer.Main.WaterSky : null;
+            if (ours != null) __result = ours;
+        }
     }
 
     // Clearer water for every shader that applies the game's fog, transparents included.
