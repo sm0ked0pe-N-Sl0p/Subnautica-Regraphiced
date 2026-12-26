@@ -423,8 +423,8 @@ namespace Regraphiced
                     }
                 }
                 Plugin.Log.LogInfo($"shots: {name} fx {WaterFx.Main?.Report()} planet textures {uSkyManager.main.planetTexture} {uSkyManager.main.planetTexture.width} {uSkyManager.main.planetNormalMap}");
-                GiRenderer.ForceEvent = name.StartsWith("curtains") ? "curtains" : name.StartsWith("storm") ? "storm" : "";
-                Plugin.PlanetRings.Value = name.StartsWith("rings");
+                GiRenderer.ForceEvent = name.Contains("curtains") ? "curtains" : name.StartsWith("storm") ? "storm" : "";
+                Plugin.PlanetRings.Value = name.Contains("rings");
                 Time.timeScale = 0;
                 if (Environment.GetEnvironmentVariable("REGRAPHICED_DUMP") != null) { yield return null; yield return null; DumpMaterials(name); }
                 // "...sun" and "...planet" scenes face that object whatever the day's sky is.
@@ -432,6 +432,7 @@ namespace Regraphiced
                 var planet = (Vector3)AccessTools.Method(typeof(uSkyManager), "PlanetPos").Invoke(sky, null);
                 if (name.EndsWith("sun")) yaw = Quaternion.LookRotation(sky.SunDir).eulerAngles.y;
                 if (name.EndsWith("planet")) { var e = Quaternion.LookRotation(planet).eulerAngles; yaw = e.y; pitch = Mathf.DeltaAngle(0, e.x); }
+                GiRenderer.HoldMeteor = name.Contains("meteor") ? Quaternion.Euler(pitch, yaw, 0) : (Quaternion?)null;
                 Plugin.Log.LogInfo($"shots: {name} sun={sky.SunDir} planet={planet} radius={sky.planetRadius} day={sky.DayTime:F2}");
                 foreach (var mode in Environment.GetEnvironmentVariable("REGRAPHICED_DEBUG") == null ? new[] { "stock", "oldtex", "mod", "motion" } : new[] { "stock", "mod", "ao", "gi", "probes", "shafts", "living", "nomood", "nolook", "motion" })
                 {

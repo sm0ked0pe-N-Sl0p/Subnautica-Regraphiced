@@ -383,6 +383,7 @@ namespace Regraphiced
         internal static string ForceEvent = "";   // capture runs only
         float nextFlash, flash, nextMeteor, meteorEnd;
         Vector3 meteorFrom, meteorTo;
+        internal static Quaternion? HoldMeteor;   // for screenshots: one frozen halfway, up and to the right of this view
 
         // Decided per game day from its number, so an event lasts as long as it should and comes back after loading.
         void RareEvents()
@@ -412,6 +413,12 @@ namespace Regraphiced
                 meteorTo = Vector3.ProjectOnPlane(Random.onUnitSphere + Vector3.down, meteorFrom).normalized;
             }
             float left = Mathf.Clamp01((meteorEnd - now) / 0.9f);
+            if (HoldMeteor is Quaternion view)
+            {
+                left = 0.5f;
+                meteorTo = view * new Vector3(-0.85f, -0.5f, 0);
+                meteorFrom = (view * new Vector3(1.15f, 0.72f, 1)).normalized - meteorTo * 0.25f;
+            }
             var head = (meteorFrom + meteorTo * (1 - left) * 0.5f).normalized;
             mat.SetVector("_RgMeteorA", head);
             mat.SetVector("_RgMeteorB", Vector3.ProjectOnPlane(meteorTo, head).normalized);
