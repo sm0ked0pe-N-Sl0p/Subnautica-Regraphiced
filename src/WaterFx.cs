@@ -23,8 +23,8 @@ namespace Regraphiced
             siltMat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             bubbleMat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             bubbleMat.SetFloat("_Bubble", 1);
-            silt = Make("silt", siltMat, 600, -0.004f);
-            bubbles = Make("bubbles", bubbleMat, 1500, -0.045f);
+            silt = Make(transform, "silt", siltMat, 600, -0.004f);
+            bubbles = Make(transform, "bubbles", bubbleMat, 1500, -0.045f);
 
             var grow = silt.sizeOverLifetime;
             grow.enabled = true;
@@ -37,10 +37,10 @@ namespace Regraphiced
             wobble.frequency = 1.2f;
         }
 
-        ParticleSystem Make(string name, Material mat, int max, float gravity)
+        internal static ParticleSystem Make(Transform parent, string name, Material mat, int max, float gravity)
         {
             var go = new GameObject("Regraphiced " + name) { hideFlags = HideFlags.HideAndDontSave };
-            go.transform.SetParent(transform, false);
+            go.transform.SetParent(parent, false);
             var p = go.AddComponent<ParticleSystem>();
             p.Stop();
             var main = p.main;
@@ -62,7 +62,7 @@ namespace Regraphiced
             return p;
         }
 
-        static void Fade(ParticleSystem p, float rise)
+        internal static void Fade(ParticleSystem p, float rise)
         {
             var g = new Gradient();
             g.SetKeys(new[] { new GradientColorKey(Color.white, 0) },

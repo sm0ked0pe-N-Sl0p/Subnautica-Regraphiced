@@ -60,6 +60,12 @@ Shader "Hidden/Regraphiced/Particles"
                 if (r > 1) discard;
                 float scene = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, i.scr.xy / i.scr.w));
                 float a; float3 c = i.color.rgb * i.light;
+                if (_Bubble > 1.5)
+                {
+                    // Embers: tiny, white-hot in the middle, light only.
+                    float hot = pow(1 - r, 2) * i.color.a;
+                    return float4(lerp(float3(1, 0.22, 0.03), float3(1, 0.7, 0.35), hot * hot) * hot * 9, 0);
+                }
                 if (_Bubble > 0.5)
                 {
                     // Thin shell, bright rim, a highlight up and to the left.

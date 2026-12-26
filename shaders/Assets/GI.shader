@@ -351,6 +351,53 @@ Shader "Hidden/Regraphiced/GI"
         return veg * saturate(open / 4);
     }
 
+
+    // ---- The Aurora's fires ---------------------------------------------------------------------
+    #define FIRES 4
+    float4 _RgFire[FIRES];           // where it burns, radius there (0 = off)
+    float4 _RgFireFx[FIRES];         // smoke, flame height, light (flickers), how high the smoke climbs
+    float4 _RgWind;                  // direction x and z, time, 1 if anything burns
+    float _RgIndoors;                // 1 inside the wreck
+    float4 _RgFireSeen;              // 0 where something hides a fire from the viewer
+    float4 _RgHot;                   // centre x and z of the wreck, how hot, time
+
+    float4 _RgBlast;                 // fireball: centre, radius (0 = off)
+    float4 _RgBlastFx;               // heat, smoke, how far the shock wave has run over the sea, its strength
+
+    // Light of all fires on a surface, or in the air if n is 0.
+    float3 FireLight(float3 p, float3 n)
+    {
+        float sum = 0;
+        for (int i = 0; i < FIRES; i++)
+        {
+            float R = _RgFire[i].w * 4;
+            float3 d = _RgFire[i].xyz + float3(0, _RgFireFx[i].y * 0.6, 0) - p;
+            float d2 = dot(d, d);
+            // A flame is big, so its light wraps around edges.
+            float face = any(n) ? saturate(dot(n, d) / sqrt(d2 + 1) * 0.65 + 0.35) : 1;
+            sum += _RgFireFx[i].z * face * R * R / (R * R + d2) * exp(-sqrt(d2) / 420);
+        }
+        if (_RgBlast.w > 0)
+        {
+            float3 d = _RgBlast.xyz - p; float d2 = dot(d, d);
+            sum += _RgBlastFx.x * 6 * (any(n) ? saturate(dot(n, d) / sqrt(d2 + 1) * 0.7 + 0.3) : 0.5) * _RgBlast.w * _RgBlast.w / (_RgBlast.w * _RgBlast.w + d2);
+        }
+        return float3(1, 0.36, 0.09) * sum;
+    }
+
+    // Torn, charred metal that still glows. It breathes slowly, patch by patch.
+    float3 HotMetal(float3 w, float3 albedo)
+    {
+        if (_RgHot.z <= 0 || w.y < 1 || length(w.xz - _RgHot.xy) > 750) return 0;
+        float4 a = tex3Dlod(_RgNoise, float4(w / 260, 0)), b = tex3Dlod(_RgNoise, float4(w / 70 + 0.3, 0)), c = tex3Dlod(_RgNoise, float4(w / 19, 0));
+        float burnt = smoothstep(0.2, 0.03, Lum(albedo));
+        float pulse = 0.75 + 0.25 * sin(_RgHot.w * 0.5 + a.g * 25 + b.r * 9);
+        // Wide patches of dull red with bright cracks running through them.
+        float patch = smoothstep(0.42, 0.62, a.r + (b.r - 0.45) * 0.5) * burnt * pulse;
+        float crack = pow(saturate(1 - abs(b.r + (c.r - 0.5) * 0.35 - 0.47) * 11), 3);
+        return (float3(1, 0.09, 0.012) * 0.1 * (0.4 + c.g) + float3(1, 0.34, 0.07) * crack * 1.3) * patch * _RgHot.z;
+    }
+
     float4 Apply(v2f i) : SV_Target
     {
         float eye = EyeRaw(i.uv);
@@ -382,7 +429,13 @@ Shader "Hidden/Regraphiced/GI"
                 add += 0.5 / sqrt(albedo + 0.01) * leaf * through * _RgSunColor.rgb * Absorb(path * 0.5) * _RgFx.y;
             }
         }
-        return float4(add * albedo, lerp(1, ao, _RgParams2.y));
+        float3 hot = 0;
+        if (_RgWind.w > 0 && w.y > -30)
+        {
+            add += FireLight(w, WorldNormal(i.uv)) * ao * 4 * (1 - 0.95 * _RgIndoors);
+            hot = HotMetal(w, albedo) * (1 - _RgIndoors);
+        }
+        return float4(add * albedo + hot, lerp(1, ao, _RgParams2.y));
     }
 
     float4 _RgDeep;                  // glow of the deep water (rgb), how much of it comes from below
@@ -753,6 +806,163 @@ Shader "Hidden/Regraphiced/GI"
         return now;
     }
 
+    // ---- Smoke of the burning ship --------------------------------------------------------------
+    // Each column climbs, leans over with the wind and levels out. Returns the distance to its edge (negative inside).
+    float Plume(int i, float3 p, out float along, out float3 q, out float rad)
+    {
+        float H = _RgFireFx[i].w, r0 = _RgFire[i].w;
+        float3 d = p - _RgFire[i].xyz;
+        float2 a = float2(dot(d.xz, _RgWind.xy), d.y);
+        float z = dot(d.xz, float2(-_RgWind.y, _RgWind.x)), off;
+        // Straight up at first, a wide bend of radius H through 82 degrees, then a line that still climbs a little.
+        const float turn = 1.4312;
+        const float2 way = float2(0.99027, 0.13917);
+        float2 e = a - H * float2(1 - way.y, way.x);
+        float past = dot(e, way);
+        if (past > 0) { along = H * turn + past; off = dot(e, float2(way.y, -way.x)); }
+        else if (a.y < 0) { along = 0; off = a.x; }
+        else { float2 c = float2(H - a.x, a.y); along = H * clamp(atan2(c.y, c.x), 0, turn); off = H - length(c); }
+        q = float3(off, along, z);
+        rad = r0 + 0.17 * along / (1 + along / 9000);
+        // It snakes a little on the way.
+        q.z += rad * 0.7 * sin(along / (H * 0.55) - _RgWind.z * 0.02 + i * 2) * saturate(along / H);
+        return length(float3(q.xz, min(d.y, 0) * 3)) - rad;
+    }
+
+    // The puffs grow with the column but drift at one speed: two sizes of noise, faded into each other along the way.
+    float Puffs(float3 q, float rad, float speed, bool fine)
+    {
+        float l = log2(rad / 14), n = floor(l), size = 14 * exp2(n) * 2.6;
+        q.y -= _RgWind.z * speed;
+        float4 a = tex3Dlod(_RgNoise, float4(q / size + n * 0.37, 0)), b = tex3Dlod(_RgNoise, float4(q / size * 0.5 + (n + 1) * 0.37, 0));
+        float2 v = lerp(a.rg, b.rg, l - n);
+        float p = (v.x - 0.45) * 1.7 + (v.y - 0.5) * 1.1;
+        if (fine) p += (tex3Dlod(_RgNoise, float4(q / size * 3.3, 0)).g - 0.5) * 0.55;
+        return p;
+    }
+
+    // Per metre, from what Plume returned.
+    float Thick(int i, float d, float along, float3 q, float rad, bool fine)
+    {
+        if (d > rad * 0.35) return 0;
+        return saturate((-d / rad * 1.5 + Puffs(q, rad, 11, fine)) * 2.2) * _RgFireFx[i].x * 4.5 / rad
+            * (1 - smoothstep(1500, 4200, along)) * smoothstep(0.35, 1.3, along / (_RgFireFx[i].y + 1));
+    }
+    float SmokeAt(int i, float3 p)
+    {
+        float along, rad; float3 q;
+        float d = Plume(i, p, along, q, rad);
+        return Thick(i, d, along, q, rad, false);
+    }
+
+    // Colour in rgb, cover in a; where most of it is in seen.
+    float4 SmokeMarch(float3 v, float far, float jitter, out float seen)
+    {
+        float3 cam = World(0), L = _RgCloud.w > 0.5 ? _RgPlanet.xyz : _RgSkySun.xyz;
+        L = normalize(float3(L.x, max(L.y, 0.03), L.z));
+        float c = dot(v, L), phase = 0.55 + 0.45 * min(HG(c, 0.55), 5);
+        float3 col = 0; float T = 1, t = 0; bool first = true;
+        far = min(far, 6000);
+        seen = 0;
+        for (int s = 0; s < 56 && t < far && T > 0.02; s++)
+        {
+            float3 p = cam + v * t;
+            if (p.y > 1700 && v.y >= 0) break;
+            float edge = 1e5, rad = 1, along = 0, thick = 0; float3 flame = 0; int at = 0;
+            for (int i = 0; i < FIRES; i++)
+            {
+                if (_RgFire[i].w <= 0) continue;
+                float a, r; float3 q;
+                float d = Plume(i, p, a, q, r), h = _RgFireFx[i].y;
+                if (d - r * 0.35 < edge) { edge = d - r * 0.35; rad = r; along = a; at = i; }
+                if (first) continue;
+                thick += Thick(i, d, a, q, r, true);
+                if (h > 0 && a < h * 1.6 && d < r * 0.5)
+                {
+                    // Tongues of fire: hottest low down in the middle.
+                    float n = Puffs(q * float3(1.5, 0.8, 1.5), r, 26, true);
+                    float e = saturate((1 - a / h) * 0.9 - d / r * 0.9 - 0.5 + n * 2);
+                    flame += lerp(float3(1, 0.13, 0.015), float3(1, 0.5, 0.17), e * e) * e * e * 4.5 / r * saturate(_RgFireFx[i].z * 2);
+                }
+            }
+            if (_RgBlast.w > 0)
+            {
+                // The explosion: a rolling ball that burns from within and ends as black smoke.
+                float R = _RgBlast.w; float3 q = p - _RgBlast.xyz;
+                float d = length(q * float3(1, 1.15, 1)) - R;
+                if (d - R * 0.3 < edge) { edge = d - R * 0.3; rad = R * 0.45; along = 300; at = -1; }
+                if (!first && d < R * 0.3)
+                {
+                    float n = Puffs(q.xzy, R * 0.42, 14, true), body = saturate((-d / R * 1.6 + n) * 2.5);
+                    thick += body * _RgBlastFx.y * 7 / R;
+                    float e = saturate(body * (_RgBlastFx.x * 1.5 - 0.35 - n * 0.9 * (1.3 - _RgBlastFx.x)));
+                    flame += lerp(float3(1, 0.12, 0.012), float3(1, 0.6, 0.26), e) * e * e * 16 / R * (0.3 + _RgBlastFx.x);
+                }
+            }
+            if (edge > 0) { t += max(edge * 0.85, 8); first = true; continue; }
+            float dt = max(rad * 0.24, t * 0.012);
+            // Now inside: start at a random depth, so steps don't show as layers.
+            if (first) { first = false; t += dt * (jitter - 0.5); continue; }
+            float d = thick;
+            if (d > 0 || any(flame))
+            {
+                float tau = 0;
+                if (at < 0) tau = saturate(1 - dot(normalize(p - _RgBlast.xyz), L)) * 2.5;
+                else if (d > 0) for (int k = 0; k < 2; k++) tau += SmokeAt(at, p + L * rad * (0.25 + 0.5 * k)) * rad * 0.55;
+                float sun = exp(-tau) + 0.25 * exp(-tau * 0.25);
+                // Oily black at the source, greyer as it thins out.
+                float grey = lerp(0.07, 0.24, saturate(along / 2200));
+                float3 light = (_RgCloudLight.rgb * (1 + 0.6 * _RgDay.z) * sun * phase * 1.5 + _RgCloudSky.rgb * lerp(0.5, 0.85, saturate(p.y / 900))) * grey;
+                light += FireLight(p, 0) * lerp(0.4, 1, _RgCloud.w) * lerp(0.5, 1.2, saturate(along / 500)) * exp(-tau * 0.15);
+                float a = 1 - exp(-d * dt);
+                col += (light * a + flame * dt) * T;
+                seen += t * a * T;
+                T *= 1 - a;
+            }
+            t += dt;
+        }
+        seen = T < 0.999 ? seen / (1 - T) : min(t, far);
+        return float4(col, 1 - T) * exp(-seen / 14000);
+    }
+
+    sampler2D _RgSmoke, _RgSmokeHist;
+    float4 Smoke(v2f i) : SV_Target
+    {
+        float3 v = SkyDir(i.uv), cam = World(0);
+        float along = dot(v, -normalize(mul((float3x3)_RgCamToWorld, float3(0, 0, 1))));
+        float eye = Eye(i.uv, 0), far = eye >= SKY ? 1e5 : eye / along, seen;
+        if (v.y < 0) far = min(far, cam.y / -v.y);
+        float4 now = SmokeMarch(v, far, IGN(i.pos.xy + 5.588238 * fmod(_RgFrame, 64)), seen);
+        float4 q = mul(_RgPrevVP, float4(cam + v * max(seen, 1), 1));
+        float2 puv = q.xy / q.w * 0.5 + 0.5;
+        if (_RgReset > 0.5 || q.w <= 0 || any(puv != saturate(puv))) return now;
+        float4 old = tex2Dlod(_RgSmokeHist, float4(puv, 0, 0));
+        return old.a >= 0 ? lerp(old, now, 0.07) : now;    // also false for NaN
+    }
+
+    // Half-size smoke onto the full picture, without it creeping over the edges of what stands in front.
+    float4 SmokeAdd(v2f_img i) : SV_Target
+    {
+        float eye = min(EyeRaw(i.uv), SKY);
+        float2 at = i.uv * _RgSize.xy - 0.5, f = frac(at), b = (floor(at) + 0.5) * _RgSize.zw;
+        float4 sum = 0; float ws = 1e-5;
+        for (int k = 0; k < 4; k++)
+        {
+            float2 o = float2(k & 1, k >> 1), uv = b + o * _RgSize.zw, m = lerp(1 - f, f, o);
+            float w = (m.x * m.y + 1e-3) / (0.02 + abs(min(Eye(uv, 0), SKY) - eye) / eye);
+            sum += tex2Dlod(_RgSmoke, float4(uv, 0, 0)) * w; ws += w;
+        }
+        sum /= ws;
+        if (_RgBlast.w > 0 && _RgBlastFx.x > 0.02)
+        {
+            // Glare around the blast.
+            float3 to = _RgBlast.xyz - World(0); float far = length(to);
+            float away = acos(clamp(dot(SkyDir(i.uv), to / far), -1, 1)) / (_RgBlast.w / far + 0.02);
+            sum.rgb += float3(1, 0.5, 0.2) * _RgBlastFx.x * _RgBlastFx.x * exp(-away * 0.9) * 1.6;
+        }
+        return float4(sum.rgb * tex2Dlod(_RgExposure, 0.5).r, sum.a);
+    }
+
     // The whole sky as the game maps it for the water: a disc with the zenith in the middle and the horizon at radius 1.
     sampler2D _RgDome;
     float _RgDomeStep;
@@ -769,6 +979,12 @@ Shader "Hidden/Regraphiced/GI"
         // An eighth of the tiles per frame.
         if (!first && ((b.x + 3 * b.y) & 7) != ((uint)_RgDomeStep & 7)) return old;
         float4 now = March(DomeDir(i.uv), i.pos.xy);
+        if (_RgWind.w > 0)
+        {
+            float seen;
+            float4 s = SmokeMarch(DomeDir(i.uv), 1e5, 0.5, seen);
+            now = float4(now.rgb * (1 - s.a) + s.rgb, now.a * (1 - s.a));
+        }
         return first ? now : lerp(old, now, 0.2);
     }
 
@@ -841,6 +1057,7 @@ Shader "Hidden/Regraphiced/GI"
         float3 at = float3(_RgShadeAt.x, 0, _RgShadeAt.y) + float3(i.uv.x * 2 - 1, 0, i.uv.y * 2 - 1) * _RgShadeAt.z;
         float d = 0;
         for (int j = 0; j < 6; j++) d += CloudDensity(at + _RgShadeSun.xyz * (lerp(CLOUD_LOW, CLOUD_HIGH, 0.04 + j * 0.1) / _RgShadeSun.y), false);
+        if (_RgWind.w > 0) for (int k = 0; k < 10; k++) d += SmokeAt(0, at + _RgShadeSun.xyz * ((40 + k * 110) / _RgShadeSun.y)) * 90;
         return 1 - exp(-d * 1.2);
     }
 
@@ -975,11 +1192,25 @@ Shader "Hidden/Regraphiced/GI"
         float3 r = reflect(v, normalize(float3(slope.x, 1, slope.y)));
         float3 S = _RgSkySun.xyz, M = _RgPlanet.xyz;
         float near = smoothstep(8, 60, dist);
+        // Fires draw long broken streaks towards the viewer.
+        float3 fire = 0;
+        if (_RgWind.w > 0)
+        {
+            for (int i = 0; i < FIRES; i++)
+            {
+                float3 d = _RgFire[i].xyz + float3(0, _RgFireFx[i].y * 0.5, 0) - at;
+                fire += _RgFireFx[i].z * lerp(0.15, 1, _RgFireSeen[i]) * pow(saturate(dot(r, normalize(d))), 60) * saturate(_RgFire[i].w * _RgFire[i].w * 60 / dot(d, d));
+            }
+            fire = fire * float3(1, 0.36, 0.09) * 0.7 + FireLight(at, 0) * 0.05 * (0.4 + n.x);
+            // The shock wave tears a ring of spray off the sea.
+            float ring = (length(at.xz - _RgBlast.xz) - _RgBlastFx.z) / 45;
+            if (_RgBlastFx.w > 0 && ring < 2) fire += (_RgCloudLight.rgb + _RgCloudSky.rgb) * _RgBlastFx.w * exp(ring > 0 ? -ring * ring * 9 : ring * 0.9) * 0.7 * smoothstep(0.1, 0.5, n.x * n.y);
+        }
         // Finer facets for the hard sparkle of a high sun.
         float3 sharp = lerp(n * 0.5, tex3Dlod(_RgNoise, float4(w / 5.5, _RgTime * 0.16, 0)).rgb, 0.5);
         float sun = pow(saturate(dot(r, S)), 90) * _RgCloud.z * smoothstep(-0.03, 0.02, S.y);
         float moon = smoothstep(0.75, 1, dot(r, M)) * _RgCloud.w * smoothstep(-0.1, 0.1, M.y);
-        return (float3(1, 0.42, 0.13) * sun * 1.3 + float3(1, 0.36, 0.14) * moon * 0.05 + float3(0.35, 0.4, 0.8) * _RgCloud.w * 0.004
+        return (fire + float3(1, 0.42, 0.13) * sun * 1.3 + float3(1, 0.36, 0.14) * moon * 0.05 + float3(0.35, 0.4, 0.8) * _RgCloud.w * 0.004
             + float3(1, 0.93, 0.8) * _RgDay.z * _RgSkyFx.z * 9 * pow(saturate(dot(reflect(v, normalize(float3((sharp.x - 0.5) * 0.9, 1, (sharp.y - 0.5) * 0.9))), S)), 220) * exp(-dist / 900)
             + float3(1, 0.45, 0.18) * _RgCloud.z * pow(1 - saturate(-v.y), 6) * (0.4 + 0.6 * smoothstep(-0.2, 0.9, dot(normalize(v.xz), normalize(S.xz)))) * saturate(0.5 + slope.x * 2) * 0.12) * near;
     }
@@ -1059,6 +1290,8 @@ Shader "Hidden/Regraphiced/GI"
             float4 p = mul(_RgCloudPrev, float4(normalize(float3(v.x, 0.03 + k * 0.05, v.z)), 0));
             air = min(air, tex2Dlod(_RgGlow, float4(saturate(p.xy / p.w * 0.5 + 0.5), 0, 6)).rgb);
         }
+        // Nor an explosion.
+        air = min(air, _RgBlast.w > 0 ? lerp(0.6, 0.05, _RgCloud.w) : lerp(2, 0.1, _RgCloud.w));
         float a = (water ? 1 - exp(-sea / 700) : (1 - exp(-dist / 2600)) * exp(-max(cam.y + v.y * dist, 0) / 260)) * _RgSea * _RgMood.x;
         if (open) a = 0;
         // At a low angle the sea mirrors the sky; at dusk the game leaves it green instead.
@@ -1088,7 +1321,10 @@ Shader "Hidden/Regraphiced/GI"
             light += _RgCloudLight.rgb * fog * lit * lit * (0.02 + 0.4 * toSun);
             shade = 1 - (1 - shade) * (1 - saturate(fog * (1 - lit) * (0.35 + 0.8 * toSun)));
         }
-        return float4(((air * a + far.rgb * far.a * (1 - a)) * (1 - shade) + light) * tex2Dlod(_RgExposure, 0.5).r, 1 - (1 - a) * (1 - shade) * (1 - far.a));
+        // Flames leave no depth, so they look like water here. Nothing else out there is that bright and red, except at sunset.
+        float3 here = water ? tex2Dlod(_RgGlow, float4(i.uv, 0, 0)).rgb : 0;
+        float keep = 1 - smoothstep(0.2, 0.5, here.r - 1.2 * here.b) * (1 - _RgCloud.z);
+        return keep * float4(((air * a + far.rgb * far.a * (1 - a)) * (1 - shade) + light) * tex2Dlod(_RgExposure, 0.5).r, 1 - (1 - a) * (1 - shade) * (1 - far.a));
     }
 
     // ---- Reflections: one ray per half-size pixel, averaged over frames
@@ -1192,9 +1428,20 @@ Shader "Hidden/Regraphiced/GI"
         return c;
     }
 
+    float4 _RgShimmer[FIRES];        // screen position, width, strength
     float4 Grade(v2f_img i) : SV_Target
     {
         float2 e = _MainTex_TexelSize.xy;
+        // Hot air above the ship's fires makes whatever is behind it swim.
+        for (int f = 0; f < FIRES; f++)
+        {
+            float4 h = _RgShimmer[f];
+            if (h.w <= 0) continue;
+            float2 d = (i.uv - h.xy) * float2(_ScreenParams.x / _ScreenParams.y, 1) / h.z;
+            d.y -= clamp(d.y, 0, 2.5);
+            float k = h.w * saturate(1 - dot(d, d));
+            if (k > 0) i.uv += (tex3Dlod(_RgNoise, float4(i.uv * float2(1.8, 1) * 0.9 / h.z - float2(0, _RgWind.z * 0.35), _RgWind.z * 0.15, 0)).rg - 0.5) * k * h.z * 0.09;
+        }
         float3 c = Tap(i.uv);
         // Distant terrain goes soft. Near pixels are skipped so they don't bleed outward.
         float eye = EyeRaw(i.uv), soft = eye < SKY ? smoothstep(30, 140, eye) * _RgFx.w : 0;
@@ -1365,6 +1612,14 @@ Shader "Hidden/Regraphiced/GI"
         Pass { CGPROGRAM
             #pragma vertex vert_img
             #pragma fragment CloudShadeMap
+            ENDCG }
+        Pass { CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment Smoke
+            ENDCG }
+        Pass { Blend One OneMinusSrcAlpha, Zero One CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment SmokeAdd
             ENDCG }
     }
 }

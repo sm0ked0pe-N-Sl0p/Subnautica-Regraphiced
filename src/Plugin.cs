@@ -14,6 +14,8 @@ namespace Regraphiced
     {
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled, Taa, Aces, Gi, Look;
+        internal static ConfigEntry<float> ShipSmoke, ShipFire, HotWreck, Embers;
+        internal static ConfigEntry<bool> Explosion, SoftFire;
         internal static ConfigEntry<float> GiRadius, GiThickness, GiIntensity, AoPower, AoRadius, AoDirect, GiScale, ProbeIntensity,
             SunShafts, LampShafts, ShaftMotion, ShaftContrast, Sharpness, Contrast, Vibrance, LivingGlow, Vignette, Grain, SplitTone,
             Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, RingBrightness, Reflections, CloudShadows, CloudBeams, DeepGlow;
@@ -88,6 +90,12 @@ namespace Regraphiced
             PlanetRings = Config.Bind("Sky", "PlanetRings", false, "Rings around the planet. Not part of the game's own look.");
             RingBrightness = Range("Sky", "RingBrightness", 1f, 0f, 3f, "Brightness of the planet's rings, when they are on.");
             RareEvents = Range("Sky", "RareEvents", 1f, 0f, 3f, "How often aurora curtains, shooting stars and distant storms appear. 0 = never.");
+            ShipSmoke = Range("Ship", "Smoke", 1f, 0f, 2f, "Tall smoke columns over the Aurora that lean and drift with the wind. 0 = the game's own.");
+            ShipFire = Range("Ship", "Fire", 1f, 0f, 3f, "Large flames on the Aurora and their light on hull, smoke and sea. 0 = the game's own.");
+            HotWreck = Range("Ship", "GlowingWreck", 1f, 0f, 3f, "Burnt metal of the wreck still glows after the explosion.");
+            Embers = Range("Ship", "Embers", 1f, 0f, 3f, "Sparks rising from the fires and ash drifting down near the ship.");
+            Explosion = Config.Bind("Ship", "Explosion", true, "A larger fireball, light on everything around and a shock wave across the sea when the Aurora blows up.");
+            SoftFire = Config.Bind("Ship", "SoftFire", true, "Smoke and fire without hard edges where they touch walls and water. Applies everywhere, not only on the Aurora.");
             Reflections = Range("Reflections", "Strength", 1f, 0f, 2f, "Screen reflections on metal and wet surfaces. 0 = the game's own.");
             DebugView = Config.Bind("GI", "DebugView", DebugMode.None, "Show one buffer on screen.");
             Config.SettingChanged += (s, e) => Refresh();
@@ -99,6 +107,8 @@ namespace Regraphiced
             new Harmony("sm0ked0pe-N-Sl0p.regraphiced").PatchAll();
             SpawnHidden<Driver>("Regraphiced");
             SpawnHidden<WaterFx>("RegraphicedWater");
+            SpawnHidden<Embers>("RegraphicedEmbers");
+            SpawnHidden<SoftFire>("RegraphicedSoftFire");
             SpawnHidden<Toast>("RegraphicedToast");
             SpawnHidden<Textures>("RegraphicedTextures");
             SpawnHidden<TextureMaker>("RegraphicedTextureMaker");

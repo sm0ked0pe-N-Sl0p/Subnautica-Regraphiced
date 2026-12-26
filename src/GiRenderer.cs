@@ -11,7 +11,7 @@ namespace Regraphiced
     // and the fog would absorb them again over the whole distance to the surface behind them.
     class GiRenderer : MonoBehaviour
     {
-        enum Pass { Depth, Capture, Trace, Temporal, Blur, Apply, SunShafts, Lamps, ShaftBlur, Add, Copy, Grade, Debug, Surface, Ambient, Mood, Exposure, Snow, Clouds, Sky, SeaHaze, LampMap, Reflect, ReflectTemporal, ReflectApply, Living, DomeClouds, DomeSky, CloudShadeMap }
+        enum Pass { Depth, Capture, Trace, Temporal, Blur, Apply, SunShafts, Lamps, ShaftBlur, Add, Copy, Grade, Debug, Surface, Ambient, Mood, Exposure, Snow, Clouds, Sky, SeaHaze, LampMap, Reflect, ReflectTemporal, ReflectApply, Living, DomeClouds, DomeSky, CloudShadeMap, Smoke, SmokeAdd }
 
         static int Id(string s) => Shader.PropertyToID(s);
         static readonly int In = Id("_RgIn"), Copied = Id("_RgCopy"), Bank = Id("_RgBank"), TraceId = Id("_RgTrace"), Hist = Id("_RgHist"),
@@ -103,6 +103,8 @@ namespace Regraphiced
         Renderer[] cloudCards = new Renderer[0];
         float lampRoom = 1, beamDrift;
         readonly RenderTexture[] clouds = new RenderTexture[2];
+        readonly RenderTexture[] smoke = new RenderTexture[2];
+        bool smokeOn;
         readonly RenderTexture[] dome = new RenderTexture[2];
         RenderTexture domeSky, cloudShade;
         const float ShadeReach = 12000;
@@ -169,6 +171,7 @@ namespace Regraphiced
             HideCloudCards(Plugin.GiActive && Plugin.Sky.Value && Plugin.Clouds.Value > 0);
             HidePaintedClouds(Plugin.GiActive && Plugin.Sky.Value && Plugin.Clouds.Value > 0 && Plugin.CinematicDay.Value);
             HideBanks(Plugin.GiActive && attached && skyOn);
+            if (!Plugin.GiActive) ShipFx.HideStock(false);
             if (Plugin.GiActive) { BoostPlayerLights(); ShadowPlayerLights(); }
             bool off = Plugin.GiActive && Plugin.SunShafts.Value > 0;
             if (stockShafts != null && off != stockShaftsOff)
@@ -203,6 +206,7 @@ namespace Regraphiced
             UpdateStyle(pos);
             UpdateLamps(pos);
             UpdateSky(pos, cam.nonJitteredProjectionMatrix, view);
+            smokeOn = ShipFx.Update(mat, skyOn || domeOn) && skyOn && pos.y > 0.2f;
             mat.SetVector("_RgSize", size);
             mat.SetVector("_RgProj", proj);
             mat.SetMatrix("_RgCamToWorld", cam.cameraToWorldMatrix);
@@ -825,6 +829,13 @@ namespace Regraphiced
                 gi.ReleaseTemporaryRT(Bank);
             }
 
+            if (smokeOn)
+            {
+                gi.SetGlobalTexture("_RgSmokeHist", smoke[prev]);
+                Draw(gi, smoke[cur], Pass.Smoke);
+                gi.SetGlobalTexture("_RgSmoke", smoke[cur]);
+            }
+
             late.Clear();
             Draw(late, shafts, Pass.Lamps);
             late.GetTemporaryRT(BlurA, w, h, 0, FilterMode.Bilinear, hdr, RenderTextureReadWrite.Linear);
@@ -856,6 +867,7 @@ namespace Regraphiced
                 mat.SetMatrix("_RgCloudPrev", prevSkyVP);
                 Graphics.Blit(null, source, mat, (int)Pass.SeaHaze);
             }
+            if (smokeOn) Graphics.Blit(null, source, mat, (int)Pass.SmokeAdd);
             // Not earlier: the water surface is transparent and would paint over them.
             Graphics.Blit(shafts, source, mat, (int)Pass.Add);
             if (extinction.w > 0 && Plugin.Particles.Value > 0)
@@ -918,6 +930,7 @@ namespace Regraphiced
             {
                 hist[i] = Make(w, h, hdr);
                 clouds[i] = Make(w, h, hdr);
+                smoke[i] = Make(w, h, hdr);
                 dome[i] = Make(768, 768, hdr, true);
                 refl[i] = Make(w, h, hdr);
                 meta[i] = Make(w, h, RenderTextureFormat.RGFloat);
@@ -975,6 +988,7 @@ namespace Regraphiced
         {
             var all = new List<RenderTexture> { scene, depth, result, living, shafts, glow, fogged, noise, lampMaps };
             all.AddRange(clouds);
+            all.AddRange(smoke);
             all.AddRange(dome);
             shadeReady = false;
             all.Add(domeSky);
@@ -1002,6 +1016,7 @@ namespace Regraphiced
             HideCloudCards(false);
             HidePaintedClouds(false);
             HideBanks(false);
+            ShipFx.HideStock(false);
             if (stockShaftsOff && stockShafts != null) stockShafts.enabled = true;
             stockShaftsOff = false;
         }

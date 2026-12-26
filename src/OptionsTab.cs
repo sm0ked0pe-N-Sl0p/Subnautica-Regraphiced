@@ -45,6 +45,14 @@ namespace Regraphiced
             Slider(p, t, "Ring brightness", Plugin.RingBrightness);
             Slider(p, t, "Auroras, storms, shooting stars", Plugin.RareEvents);
 
+            p.AddHeading(t, "The Aurora");
+            Slider(p, t, "Smoke columns", Plugin.ShipSmoke);
+            Slider(p, t, "Flames and fire light", Plugin.ShipFire);
+            Slider(p, t, "Glowing wreck", Plugin.HotWreck);
+            Slider(p, t, "Embers and ash", Plugin.Embers);
+            Toggle(p, t, "Bigger explosion", Plugin.Explosion);
+            Toggle(p, t, "Soft edges on fire and smoke", Plugin.SoftFire);
+
             p.AddHeading(t, "Performance");
             Toggle(p, t, "Sharper textures", Plugin.SharpTextures);
             Toggle(p, t, "Make textures while playing" + TextureMaker.Progress, Plugin.MakeTextures);
