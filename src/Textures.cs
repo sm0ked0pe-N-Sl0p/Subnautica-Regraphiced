@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace Regraphiced
 {
@@ -24,7 +26,7 @@ namespace Regraphiced
         readonly ConcurrentQueue<Loaded> ready = new ConcurrentQueue<Loaded>();
         Material[] materials = new Material[0];
         int next;
-        bool applied;
+        bool applied, bigCard;
         long bytes;
 
         internal static long Megabytes => main == null ? 0 : main.bytes >> 20;
@@ -33,7 +35,11 @@ namespace Regraphiced
         void Start()
         {
             main = this;
+            bigCard = SystemInfo.graphicsMemorySize >= 10000;
+            Plugin.Log.LogInfo($"textures: {SystemInfo.graphicsMemorySize} MB of graphics memory, 4096 px files {(bigCard ? "on" : "off")}");
             Find();
+            SceneManager.sceneLoaded += (_, __) => GuardNitrox();
+            GuardNitrox();
             new Thread(ReadFiles) { IsBackground = true }.Start();
         }
 
@@ -58,6 +64,35 @@ namespace Regraphiced
             return remade;
         }
 
+        // Nitrox tints other players by editing a copy of their suit's texture, partly at fixed pixel positions, so that
+        // copy has to come from the game's own texture. If a Nitrox update moves this function, player colours stay stock.
+        static bool guarded, playerColours = true;
+        internal static void GuardNitrox()
+        {
+            var nitrox = guarded ? null : System.AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "NitroxClient");
+            if (nitrox == null) return;
+            guarded = true;
+            try
+            {
+                var clone = AccessTools.Method(nitrox.GetType("NitroxClient.Extensions.RendererExtensions", true), "Clone", new[] { typeof(Texture2D) });
+                new Harmony("sm0ked0pe-N-Sl0p.regraphiced.nitrox").Patch(clone, new HarmonyMethod(typeof(Textures), nameof(UseStock)));
+                Plugin.Log.LogInfo("textures: Nitrox player colours are guarded");
+            }
+            catch (System.Exception x)
+            {
+                playerColours = false;
+                Plugin.Log.LogWarning($"textures: leaving player colours alone, Nitrox has changed: {x.Message}");
+            }
+        }
+
+        static void UseStock(ref Texture2D __0)
+        {
+            if (main != null && __0 != null && main.known.TryGetValue(__0.GetInstanceID(), out var e) && e?.stock != null) __0 = e.stock;
+        }
+
+        static bool IsPlayerColour(string name) =>
+            (name == "High_Capacity_tank" || name.StartsWith("player_", System.StringComparison.OrdinalIgnoreCase)) && !name.EndsWith("_normal", System.StringComparison.OrdinalIgnoreCase);
+
         void OnDestroy() => wanted.CompleteAdding();
 
         void ReadFiles()
@@ -69,6 +104,8 @@ namespace Regraphiced
                     {
                         if (r.ReadInt32() != 0x31544752) throw new InvalidDataException("not a texture file");
                         var l = new Loaded { entry = e, format = r.ReadInt32(), width = r.ReadInt32(), height = r.ReadInt32(), mips = r.ReadInt32() };
+                        // The biggest take 21 MB of graphics memory each.
+                        if (Mathf.Max(l.width, l.height) > 2048 && !bigCard) continue;
                         l.data = r.ReadBytes((int)(r.BaseStream.Length - r.BaseStream.Position));
                         ready.Enqueue(l);
                     }
@@ -107,7 +144,8 @@ namespace Regraphiced
                 int id = t.GetInstanceID();
                 if (!known.TryGetValue(id, out var e))
                 {
-                    if (files.TryGetValue($"{t.name}_{t.width}x{t.height}", out e))
+                    if (files.TryGetValue($"{t.name}_{t.width}x{t.height}", out e) && !playerColours && IsPlayerColour(t.name)) e = null;
+                    if (e != null)
                     {
                         // Bundles can hold copies of one texture; each copy maps to the same file.
                         if (e.stock == null) e.stock = t;
