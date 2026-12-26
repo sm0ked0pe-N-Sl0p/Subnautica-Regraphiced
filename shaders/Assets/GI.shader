@@ -721,10 +721,14 @@ Shader "Hidden/Regraphiced/GI"
     {
         float a = eye > _RgBankNear ? smoothstep(0.04, 0.6, tex2Dlod(_RgBank, float4(uv, 0, 0)).a) : 0;
         if (a <= 0) return c;
-        float low = _RgCloud.z, toLight = saturate(dot(v, _RgCloud.w > 0.5 ? _RgPlanet.xyz : _RgSkySun.xyz));
-        float puff = smoothstep(0.35, 0.7, tex3Dlod(_RgNoise, float4(v * 2.5, 0)).g * 0.6 + tex3Dlod(_RgNoise, float4(v * 7, 0)).g * 0.4);
+        float low = _RgCloud.z, toLight = dot(v, _RgCloud.w > 0.5 ? _RgPlanet.xyz : _RgSkySun.xyz), h = saturate(v.y * 6);
+        // Broad soft billows, lit on top and dim at the base.
+        float puff = tex3Dlod(_RgNoise, float4(v * 0.9, 0)).r * 0.55 + tex3Dlod(_RgNoise, float4(v * 2.6 + 0.4, 0)).r * 0.3 + tex3Dlod(_RgNoise, float4(v * 0.8 + 0.7, 0)).g * 0.15;
+        puff = smoothstep(0.25, 0.62, puff);
+        float front = 0.6 + 0.4 * saturate(0.5 - toLight);    // lit from behind it stays darker
+        float3 col = _RgCloudSky.rgb * (0.75 + 0.35 * h) + _RgCloudLight.rgb * (0.12 + puff * (0.18 + 0.32 * h)) * front;
         // Thin edges let the light behind them glow.
-        float3 col = _RgCloudSky.rgb * (0.7 + 0.3 * puff) + _RgCloudLight.rgb * (lerp(0.2, 0.45, puff) + 0.6 * (1 - a) * pow(toLight, 6)) * lerp(1, 0.6, low);
+        col += _RgCloudLight.rgb * (1 - a) * (0.25 + 0.9 * pow(saturate(toLight), 6));
         return lerp(c, col, a);
     }
 

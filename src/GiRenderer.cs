@@ -307,7 +307,7 @@ namespace Regraphiced
             if (hide && !banks.Any(r => r != null) && Time.unscaledTime >= nextBanks)
             {
                 nextBanks = Time.unscaledTime + 5;
-                banks = FindObjectsOfType<Renderer>().Where(r => r.enabled && r.sharedMaterial != null && r.sharedMaterial.name.StartsWith("x_CloudsIslandHaze")).ToArray();
+                banks = FindObjectsOfType<Renderer>().Where(r => r.enabled && r.sharedMaterial != null && r.sharedMaterial.name.StartsWith("x_CloudsIsland")).ToArray();
             }
             foreach (var r in banks) if (r != null && r.enabled == hide) r.enabled = !hide;
         }
