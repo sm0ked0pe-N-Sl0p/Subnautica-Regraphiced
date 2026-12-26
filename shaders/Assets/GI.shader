@@ -933,6 +933,8 @@ Shader "Hidden/Regraphiced/GI"
         float eye = Eye(i.uv, 0), far = eye >= SKY ? 1e5 : eye / along, seen;
         if (v.y < 0) far = min(far, cam.y / -v.y);
         float4 now = SmokeMarch(v, far, IGN(i.pos.xy + 5.588238 * fmod(_RgFrame, 64)), seen);
+        // Clear air in front of something close needs no history, or a shaking hand or tool drags smoke along.
+        if (eye < 60 && now.a <= 0 && !any(now.rgb)) return now;
         float4 q = mul(_RgPrevVP, float4(cam + v * max(seen, 1), 1));
         float2 puv = q.xy / q.w * 0.5 + 0.5;
         if (_RgReset > 0.5 || q.w <= 0 || any(puv != saturate(puv))) return now;
