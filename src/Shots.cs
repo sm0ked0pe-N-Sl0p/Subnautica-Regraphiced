@@ -496,6 +496,8 @@ namespace Regraphiced
                     // "gun" scenes: the Sunbeam is shot down, second by second. "gunlook" follows the ship instead of the given view.
                     if (mode == "motion" && name.StartsWith("gun"))
                     {
+                        if (name.StartsWith("gunscout")) { Time.timeScale = 1; yield return ScoutGun(name); Time.timeScale = 0; continue; }
+                        if (name.StartsWith("gunvideo")) { yield return FilmGun(name, pos); Time.timeScale = 0; continue; }
                         foreach (bool mine in new[] { false, true })
                         {
                             Plugin.Sunbeam.Value = mine;
@@ -519,6 +521,97 @@ namespace Regraphiced
                     for (int i = 0; i < 5; i++) yield return null;
                     Plugin.Log.LogInfo($"shots: {name} {mode} {ms:F2} ms tex={Textures.Megabytes}MB gfx={UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() >> 20}MB {GiRenderer.Main?.LampReport()} cam={MainCamera.camera.transform.position}");
                 }
+            }
+
+            // "gunscout": dry ground near the gun where someone on foot sees both the muzzle and the ship.
+            static IEnumerator ScoutGun(string name)
+            {
+                Vector3 gun = new Vector3(489, 129.7f, 1243.9f), blast = new Vector3(1260, 3832, 4320);
+                var found = new System.Collections.Generic.List<(float score, Vector3 at)>();
+                for (int x = 230; x <= 620; x += 5)
+                    for (int z = 940; z <= 1330; z += 5)
+                        foreach (var h in Physics.RaycastAll(new Vector3(x, 250, z), Vector3.down, 249, ~0, QueryTriggerInteraction.Ignore))
+                        {
+                            if (h.normal.y < 0.8f || h.point.y < 1) continue;
+                            var eye = h.point + Vector3.up * 1.7f;
+                            if (Physics.CheckSphere(eye, 0.4f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                            var to = gun - eye;
+                            if (Physics.Raycast(eye, to, to.magnitude - 45, ~0, QueryTriggerInteraction.Ignore)) continue;
+                            // How much of the sky around the blast and between it and the gun is open.
+                            int open = 0;
+                            for (int i = 0; i < 40; i++)
+                            {
+                                var d = Vector3.Slerp(to.normalized, (blast - eye).normalized, i / 30f);
+                                d = Quaternion.AngleAxis((i % 5 - 2) * 9, Vector3.up) * d;
+                                if (!Physics.Raycast(eye, d, i < 12 ? to.magnitude - 45 : 2000, ~0, QueryTriggerInteraction.Ignore)) open++;
+                            }
+                            found.Add((open - Mathf.Abs(Vector3.Angle(to, blast - eye) - 22) * 0.4f - Mathf.Abs(to.magnitude - 190) * 0.03f, h.point));
+                        }
+                var kept = new System.Collections.Generic.List<Vector3>();
+                foreach (var f in found.OrderByDescending(q => q.score))
+                {
+                    if (kept.Count >= 8) break;
+                    if (kept.Any(k => Vector3.Distance(k, f.at) < 22)) continue;
+                    kept.Add(f.at);
+                    var eye = f.at + Vector3.up * 1.7f;
+                    var e = Quaternion.LookRotation(Vector3.Slerp((gun - eye).normalized, (blast - eye).normalized, 0.5f)).eulerAngles;
+                    Plugin.Log.LogInfo($"shots: scout {kept.Count} {f.at.x:F0} {f.at.y:F1} {f.at.z:F0} score={f.score:F0} gun={Vector3.Distance(eye, gun):F0}m apart={Vector3.Angle(gun - eye, blast - eye):F0}");
+                    for (int i = 0; i < 100; i++) { Player.main.SetPosition(f.at + Vector3.up); Aim(e.y, Mathf.DeltaAngle(0, e.x)); yield return null; }
+                    ScreenCapture.CaptureScreenshot(Path.Combine(dir, $"{name}-{kept.Count}.png"));
+                    yield return null;
+                }
+                Plugin.Log.LogInfo($"shots: scouted {found.Count}");
+            }
+
+            // "gunvideo": the whole sequence at 60 frames per second, one picture per frame, from a player on foot who follows it.
+            static IEnumerator FilmGun(string name, Vector3 pos)
+            {
+                var x = VFXSunbeam.main;
+                var blastAt = new Vector3(1260, 3832, 4320);
+                var frames = Directory.CreateDirectory(Path.Combine(dir, name)).FullName;
+                Time.timeScale = 1;
+                if (PrecursorGunStoryEvents.main != null) PrecursorGunStoryEvents.main.GunTakeAim();
+                // Best footing within a few steps: solid ground all around, and as little as possible in front of the blast.
+                float best = -1;
+                var stand = pos;
+                for (int i = 0; i < 1600; i++)
+                {
+                    var q = pos + new Vector3(i % 40 - 20, 0, i / 40 - 20) * 0.5f;
+                    if (!Physics.Raycast(q + Vector3.up * 5, Vector3.down, out var h, 12, ~0, QueryTriggerInteraction.Ignore) || h.normal.y < 0.75f) continue;
+                    var head = h.point + Vector3.up * 1.7f;
+                    if (Physics.CheckSphere(head, 0.5f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                    float open = 0;
+                    for (int k = 0; k < 8; k++)
+                        if (!Physics.Raycast(head + Quaternion.Euler(0, k * 45, 0) * Vector3.forward * 0.7f, Vector3.down, 3, ~0, QueryTriggerInteraction.Ignore)) open -= 100;
+                    for (int k = 0; k < 60; k++)
+                        if (!Physics.Raycast(head, Quaternion.AngleAxis(k * 137.5f, blastAt - head) * Quaternion.AngleAxis(k * 0.4f, Vector3.right) * (blastAt - head), 2000, ~0, QueryTriggerInteraction.Ignore)) open++;
+                    if (open > best) { best = open; stand = h.point + Vector3.up * 1.2f; }
+                }
+                Plugin.Log.LogInfo($"shots: film from {stand} open={best}/60");
+                pos = stand;
+                for (float t = 0; t < 4; t += Time.deltaTime) { Player.main.SetPosition(pos); yield return null; }
+                x.PlaySequence();
+                float start = Time.time, end = x.shipApproachDuration + x.warmupDuration, look = 0.3f;
+                Vector3 gun = new Vector3(489, 129.7f, 1243.9f), blast = blastAt;
+                var shot = new Texture2D(Screen.width, Screen.height, TextureFormat.RGB24, false);
+                Time.captureFramerate = 60;
+                for (int n = 0; ;)
+                {
+                    float t = Time.time - start;
+                    if (t > end + 27) break;
+                    float want = t < end - 6 ? 0.6f : t < end + 3 ? 0.42f : t < end + 16 ? 0.62f : 0.35f;
+                    look = Mathf.Lerp(look, want, Time.deltaTime * 0.7f);
+                    var eye = MainCamera.camera.transform.position;
+                    var e = Quaternion.LookRotation(Vector3.Slerp((gun - eye).normalized, (blast - eye).normalized, look)).eulerAngles;
+                    Aim(e.y + (Mathf.PerlinNoise(t * 0.35f, 0) - 0.5f) * 1.6f, Mathf.DeltaAngle(0, e.x) + (Mathf.PerlinNoise(0, t * 0.35f) - 0.5f) * 1.2f);
+                    yield return new WaitForEndOfFrame();
+                    if (t < 13) continue;
+                    shot.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0);
+                    File.WriteAllBytes(Path.Combine(frames, $"{n++:00000}.jpg"), shot.EncodeToJPG(93));
+                    if (n % 600 == 1) Plugin.Log.LogInfo($"shots: film {n} t={t:F1} eye={eye}");
+                }
+                Time.captureFramerate = 0;
+                Destroy(shot);
             }
 
             static IEnumerator PlayGun(string name, string tag, Vector3 pos, float yaw, float pitch)
