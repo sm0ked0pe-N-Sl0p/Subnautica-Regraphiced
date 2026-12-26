@@ -1,0 +1,157 @@
+// World-space light cache that covers what the screen can't see. Lit pixels are written into a voxel
+// grid around the camera and stay there after leaving the view; probes trace that grid.
+// Both grids are world-anchored with wrapped addressing, so moving the camera never shifts data.
+#pragma kernel Inject
+#pragma kernel Resolve
+#pragma kernel Probe
+#pragma kernel Noise
+
+static const int3 VN = int3(64, 48, 64);   // voxels, 1 m
+static const int3 PN = int3(32, 24, 32);   // probes, 2 m
+#define VOX 1.0
+#define SPACING 2.0
+
+Texture2D<float> _RgDepth;
+Texture2D<float4> _RgScene;
+SamplerState sampler_RgScene;
+float4 _RgSize, _RgProj, _RgWater;
+float4x4 _RgCamToWorld, _RgViewProj, _RgWorldToCam;
+float4 _RgOrigin, _RgPrevOrigin;           // minimum corner in probe cells (2 m)
+float _RgFrame, _RgReset;
+
+RWStructuredBuffer<uint> _Accum;
+Texture3D<float4> _VoxelIn;
+RWTexture3D<float4> _VoxelOut;
+Texture3D<float4> _ProbeRIn, _ProbeGIn, _ProbeBIn;
+RWTexture3D<float4> _ProbeROut, _ProbeGOut, _ProbeBOut;
+
+int3 Wrap(int3 c, int3 n) { return ((c % n) + n) % n; }
+uint Index(int3 w) { return (w.x + VN.x * (w.y + VN.y * w.z)) * 4; }
+// World cell stored at a wrapped address, given the grid's minimum cell.
+int3 CellAt(int3 addr, int3 origin, int3 n) { return origin + Wrap(addr - origin, n); }
+bool Inside(int3 c, int3 origin, int3 n) { return all(c >= origin) && all(c < origin + n); }
+
+[numthreads(8, 8, 1)]
+void Inject(uint3 id : SV_DispatchThreadID)
+{
+    uint f = (uint)_RgFrame;
+    float2 uv = (id.xy * 4 + uint2(f & 3, (f >> 2) & 3) + 0.5) * _RgSize.zw;
+    if (any(uv >= 1)) return;
+    float eye = _RgDepth[uint2(uv * _RgSize.xy)];
+    if (eye > 60 || eye < 1) return;       // under 1 m is mostly the player's own hands and tools
+    float3 view = float3((uv * 2 - 1 + _RgProj.zw) * eye / _RgProj.xy, -eye);
+    int3 c = (int3)floor(mul(_RgCamToWorld, float4(view, 1)).xyz / VOX);
+    if (!Inside(c, (int3)_RgOrigin.xyz * 2, VN)) return;
+    uint3 q = (uint3)(clamp(_RgScene.SampleLevel(sampler_RgScene, uv, 1).rgb, 0, 8) * 256);
+    uint k = Index(Wrap(c, VN));
+    InterlockedAdd(_Accum[k], q.r);
+    InterlockedAdd(_Accum[k + 1], q.g);
+    InterlockedAdd(_Accum[k + 2], q.b);
+    InterlockedAdd(_Accum[k + 3], 1);
+}
+
+[numthreads(4, 4, 4)]
+void Resolve(uint3 id : SV_DispatchThreadID)
+{
+    int3 addr = (int3)id;
+    int3 c = CellAt(addr, (int3)_RgOrigin.xyz * 2, VN);
+    float4 v = _RgReset < 0.5 && Inside(c, (int3)_RgPrevOrigin.xyz * 2, VN) ? _VoxelIn[addr] : 0;
+    uint k = Index(addr);
+    uint n = _Accum[k + 3];
+    if (n > 0)
+    {
+        float3 lit = float3(_Accum[k], _Accum[k + 1], _Accum[k + 2]) / (256.0 * n);
+        v = float4(v.a > 0.05 ? lerp(v.rgb, lit, 0.1) : lit, min(v.a + 0.25, 1));
+    }
+    else
+    {
+        // In view but we see past it: whatever was here has moved away.
+        float3 world = (c + 0.5) * VOX;
+        float4 p = mul(_RgViewProj, float4(world, 1));
+        float2 uv = p.xy / p.w * 0.5 + 0.5;
+        bool gone = p.w > 1 && all(uv == saturate(uv)) && _RgDepth[uint2(uv * _RgSize.xy)] > p.w + 2 * VOX;
+        v.a *= gone ? 0.8 : 0.9998;
+    }
+    _VoxelOut[addr] = v;
+    _Accum[k] = _Accum[k + 1] = _Accum[k + 2] = _Accum[k + 3] = 0;
+}
+
+uint Hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
+
+[numthreads(4, 4, 4)]
+void Probe(uint3 id : SV_DispatchThreadID)
+{
+    int3 addr = (int3)id;
+    int3 c = CellAt(addr, (int3)_RgOrigin.xyz, PN);
+    bool valid = _RgReset < 0.5 && Inside(c, (int3)_RgPrevOrigin.xyz, PN);
+    float3 pos = (c + 0.5) * SPACING;
+    int3 vorg = (int3)_RgOrigin.xyz * 2;
+
+    const int RAYS = 8;
+    uint h = Hash(id.x + 101 * id.y + 10007 * id.z + 65537 * (uint)_RgFrame);
+    float r1 = (h & 0xffff) / 65535.0, r2 = (h >> 16) / 65535.0;
+    float4 r = 0, g = 0, b = 0;
+    for (int i = 0; i < RAYS; i++)
+    {
+        float z = 1 - 2 * (i + r1) / RAYS, a = 6.2831853 * frac(i * 0.61803399 + r2), s = sqrt(1 - z * z);
+        float3 d = float3(s * cos(a), z, s * sin(a));
+        for (int j = 0; j < 24; j++)
+        {
+            float t = 0.8 + j * 0.9 * VOX;
+            int3 vc = (int3)floor((pos + d * t) / VOX);
+            if (!Inside(vc, vorg, VN)) break;
+            float4 v = _VoxelIn[Wrap(vc, VN)];
+            if (v.a < 0.3) continue;
+            float3 L = v.rgb * exp(-_RgWater.rgb * t * _RgWater.w);
+            r += L.r * float4(d, 1); g += L.g * float4(d, 1); b += L.b * float4(d, 1);
+            break;
+        }
+    }
+    float k = valid ? 0.05 : 1;
+    _ProbeROut[addr] = lerp(_ProbeRIn[addr], r / RAYS, k);
+    _ProbeGOut[addr] = lerp(_ProbeGIn[addr], g / RAYS, k);
+    _ProbeBOut[addr] = lerp(_ProbeBIn[addr], b / RAYS, k);
+}
+
+// Tiling 3D noise for the clouds, made once at start. r: billowy shapes, g: fine cells.
+#define NOISE_SIZE 96
+RWTexture3D<float4> _NoiseOut;
+float3 Hash3(int3 p, int period)
+{
+    uint3 q = uint3((p % period + period) % period) * uint3(1597334673u, 3812015801u, 2798796415u);
+    uint n = (q.x ^ q.y ^ q.z) * 1597334673u;
+    uint3 r = n * uint3(1597334673u, 3812015801u, 2798796415u);
+    return float3(r >> 8) / 16777215.0;
+}
+float Cells(float3 p, int period)
+{
+    p *= period; int3 c = floor(p); float3 f = p - c; float best = 1;
+    for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+    {
+        float3 d = float3(x, y, z) + Hash3(c + int3(x, y, z), period) - f;
+        best = min(best, dot(d, d));
+    }
+    return 1 - sqrt(best);
+}
+float Gradient(float3 p, int period)
+{
+    p *= period; int3 c = floor(p); float3 f = p - c, u = f * f * f * (f * (f * 6 - 15) + 10);
+    float v[8];
+    for (int i = 0; i < 8; i++)
+    {
+        int3 o = int3(i & 1, (i >> 1) & 1, i >> 2);
+        v[i] = dot(Hash3(c + o, period) * 2 - 1, f - o);
+    }
+    return lerp(lerp(lerp(v[0], v[1], u.x), lerp(v[2], v[3], u.x), u.y), lerp(lerp(v[4], v[5], u.x), lerp(v[6], v[7], u.x), u.y), u.z);
+}
+[numthreads(4, 4, 4)]
+void Noise(uint3 id : SV_DispatchThreadID)
+{
+    float3 p = (id + 0.5) / NOISE_SIZE;
+    float perlin = Gradient(p, 4) + 0.5 * Gradient(p, 8) + 0.25 * Gradient(p, 16);
+    perlin = saturate(perlin * 0.75 + 0.5);
+    float cells = Cells(p, 4) * 0.625 + Cells(p, 8) * 0.25 + Cells(p, 16) * 0.125;
+    float shape = saturate((perlin - (1 - cells) * 0.6) / (1 - (1 - cells) * 0.6));
+    float fine = Cells(p, 8) * 0.6 + Cells(p, 16) * 0.28 + Cells(p, 32) * 0.12;
+    _NoiseOut[id] = float4(shape, fine, 0, 1);
+}

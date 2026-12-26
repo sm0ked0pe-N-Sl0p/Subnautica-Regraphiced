@@ -1,0 +1,16 @@
+game/
+unity/
+pfx/
+dl/
+bin/
+obj/
+Library/
+Temp/
+Logs/
+*.log
+shots/
+PLAN.md
+local.env
+dist/
+textures/cc0/
+__pycache__/

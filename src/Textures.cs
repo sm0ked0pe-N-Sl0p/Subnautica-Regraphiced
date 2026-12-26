@@ -1,0 +1,123 @@
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+
+namespace Regraphiced
+{
+    // Swaps game textures for the sharper ones in textures/ (made by textures/bake.py). Only material
+    // references change; the game's own textures stay loaded, so switching back is immediate.
+    class Textures : MonoBehaviour
+    {
+        class Entry { public string path; public Texture2D stock, sharp; public bool queued; }
+        class Loaded { public Entry entry; public int format, width, height, mips; public byte[] data; }
+
+        static readonly string[] SlotNames = { "_MainTex", "_BumpMap", "_SpecTex", "_CapTexture", "_SideTexture", "_CapBumpMap", "_SideBumpMap" };
+        static readonly int[] Slots = System.Array.ConvertAll(SlotNames, Shader.PropertyToID);
+
+        readonly Dictionary<string, Entry> files = new Dictionary<string, Entry>();
+        readonly Dictionary<int, Entry> known = new Dictionary<int, Entry>();   // by texture instance id; null = not ours
+        readonly BlockingCollection<Entry> wanted = new BlockingCollection<Entry>();
+        readonly ConcurrentQueue<Loaded> ready = new ConcurrentQueue<Loaded>();
+        Material[] materials = new Material[0];
+        int next;
+        bool applied;
+        long bytes;
+
+        internal static long Megabytes => main == null ? 0 : main.bytes >> 20;
+        static Textures main;
+
+        void Start()
+        {
+            main = this;
+            var dir = Path.Combine(Path.GetDirectoryName(typeof(Plugin).Assembly.Location), "textures");
+            if (Directory.Exists(dir))
+                foreach (var f in Directory.GetFiles(dir, "*.rgt", SearchOption.AllDirectories))
+                    files[Path.GetFileNameWithoutExtension(f)] = new Entry { path = f };
+            Plugin.Log.LogInfo($"textures: {files.Count} replacements found");
+            if (files.Count == 0) { enabled = false; return; }
+            new Thread(ReadFiles) { IsBackground = true }.Start();
+        }
+
+        void OnDestroy() => wanted.CompleteAdding();
+
+        void ReadFiles()
+        {
+            foreach (var e in wanted.GetConsumingEnumerable())
+                try
+                {
+                    using (var r = new BinaryReader(File.OpenRead(e.path)))
+                    {
+                        if (r.ReadInt32() != 0x31544752) throw new InvalidDataException("not a texture file");
+                        var l = new Loaded { entry = e, format = r.ReadInt32(), width = r.ReadInt32(), height = r.ReadInt32(), mips = r.ReadInt32() };
+                        l.data = r.ReadBytes((int)(r.BaseStream.Length - r.BaseStream.Position));
+                        ready.Enqueue(l);
+                    }
+                }
+                catch (System.Exception x) { Plugin.Log.LogWarning($"textures: {Path.GetFileName(e.path)}: {x.Message}"); }
+        }
+
+        void Update()
+        {
+            bool on = Plugin.Enabled.Value && Plugin.SharpTextures.Value;
+            if (!on && !applied) return;
+            // One upload a frame while playing; loading screens can take more.
+            for (int i = 0; on && i < (WaitScreen.IsWaiting ? 8 : 1) && ready.TryDequeue(out var l); i++) Upload(l);
+
+            if (on != applied)
+            {
+                applied = on;
+                materials = Resources.FindObjectsOfTypeAll<Material>();
+                foreach (var m in materials) Apply(m, on);
+                next = materials.Length;
+                return;
+            }
+            // Materials stream in with the world: walk them all, a few each frame.
+            if (next >= materials.Length) { materials = Resources.FindObjectsOfTypeAll<Material>(); next = 0; }
+            for (int end = Mathf.Min(next + 150, materials.Length); next < end; next++) Apply(materials[next], true);
+        }
+
+        void Apply(Material m, bool on)
+        {
+            if (m == null) return;
+            foreach (int slot in Slots)
+            {
+                if (!m.HasProperty(slot)) continue;
+                var t = m.GetTexture(slot) as Texture2D;
+                if (t == null) continue;
+                int id = t.GetInstanceID();
+                if (!known.TryGetValue(id, out var e))
+                {
+                    if (files.TryGetValue($"{t.name}_{t.width}x{t.height}", out e))
+                    {
+                        // Bundles can hold copies of one texture; each copy maps to the same file.
+                        if (e.stock == null) e.stock = t;
+                        if (!e.queued) { e.queued = true; wanted.Add(e); }
+                    }
+                    known[id] = e;
+                }
+                if (e == null || e.sharp == null) continue;
+                if (on && t != e.sharp) m.SetTexture(slot, e.sharp);
+                else if (!on && t == e.sharp && e.stock != null) m.SetTexture(slot, e.stock);
+            }
+        }
+
+        void Upload(Loaded l)
+        {
+            var s = l.entry.stock;
+            if (s == null) { l.entry.queued = false; return; }
+            var t = new Texture2D(l.width, l.height, l.format == 1 ? TextureFormat.DXT5 : TextureFormat.BC7, l.mips,
+                !GraphicsFormatUtility.IsSRGBFormat(s.graphicsFormat))
+            { name = s.name + " (sharp)", wrapModeU = s.wrapModeU, wrapModeV = s.wrapModeV, filterMode = s.filterMode,
+              anisoLevel = Mathf.Max(s.anisoLevel, 4), mipMapBias = s.mipMapBias, hideFlags = HideFlags.HideAndDontSave };
+            try { t.LoadRawTextureData(l.data); }
+            catch (UnityException x) { Plugin.Log.LogWarning($"textures: {s.name}: {x.Message}"); Destroy(t); return; }
+            t.Apply(false, true);
+            l.entry.sharp = t;
+            known[t.GetInstanceID()] = l.entry;
+            bytes += l.data.Length;
+        }
+    }
+}
