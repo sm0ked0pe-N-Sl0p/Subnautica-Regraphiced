@@ -16,7 +16,7 @@ namespace Regraphiced
         internal static ConfigEntry<bool> Enabled, Taa, Aces, Gi, Look;
         internal static ConfigEntry<float> GiRadius, GiThickness, GiIntensity, AoPower, AoRadius, AoDirect, GiScale, ProbeIntensity,
             SunShafts, LampShafts, ShaftMotion, ShaftContrast, Sharpness, Contrast, Vibrance, LivingGlow, Vignette, Grain, SplitTone,
-            Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, RingBrightness, Reflections, CloudShadows, CloudBeams;
+            Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, RingBrightness, Reflections, CloudShadows, CloudBeams, DeepGlow;
         internal static ConfigEntry<int> TextureMinFps;
         internal static ConfigEntry<bool> SurfaceStyle, SharpTextures, Sky, CinematicDay, PlanetRings, MakeTextures, CheckUpdates;
         internal static float StockBloom = -1;
@@ -69,6 +69,7 @@ namespace Regraphiced
             SurfaceDetail = Range("Mood", "SurfaceDetail", 1f, 0f, 2f, "Fine bumps and wet sheen on nearby surfaces.");
             Clarity = Range("Mood", "WaterClarity", 0.35f, 0f, 0.8f, "How much of the water haze is removed.");
             ShadowDistance = Range("Mood", "ShadowDistance", 100f, 30f, 200f, "Sun shadow reach in metres. Stock is 50.");
+            DeepGlow = Range("Mood", "DeepGlow", 1f, 0f, 3f, "Glowing haze of the deep places: the Lost River, the lava zone and others.");
             Caustics = Range("Water", "Caustics", 1f, 0f, 3f, "Extra brightness of moving light patterns on the seabed.");
             SurfaceStyle = Config.Bind("Water", "SurfaceStyle", true, "Sharper glints, more foam and sea-green backlight on the water surface.");
             Particles = Range("Water", "Particles", 1f, 0f, 3f, "Drifting specks that catch sunbeams and lamps.");

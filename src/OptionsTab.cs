@@ -20,6 +20,7 @@ namespace Regraphiced
             Slider(p, t, "Mood lighting", Plugin.Mood);
             Slider(p, t, "Torch and headlight power", Plugin.PlayerLights);
             Slider(p, t, "Glowing plants and creatures", Plugin.LivingGlow);
+            Slider(p, t, "Glowing haze in the deep", Plugin.DeepGlow);
             Slider(p, t, "Vibrance", Plugin.Vibrance);
             Slider(p, t, "Sharpness", Plugin.Sharpness);
 

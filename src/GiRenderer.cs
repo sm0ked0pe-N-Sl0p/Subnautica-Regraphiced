@@ -32,30 +32,31 @@ namespace Regraphiced
         // Matched by the start of the biome name; first hit wins.
         class Style
         {
-            public string prefix; public Vector3 tint; public float clarity, lift, glow; public bool below;
+            public string prefix; public Vector3 tint, haze; public float clarity, lift, glow; public bool below;
             public Style(string p, float r, float g, float b, float clarity, float lift, float glow)
             { prefix = p; tint = new Vector3(r, g, b); this.clarity = clarity; this.lift = lift; this.glow = glow; }
         }
+        static readonly Vector3 Ghost = new Vector3(0.012f, 0.1f, 0.12f), Ember = new Vector3(0.17f, 0.04f, 0.007f), Violet = new Vector3(0.05f, 0.03f, 0.13f);
         static readonly Style[] Styles =
         {
             new Style("kelpforest", 1.1f, 1, 1.05f, 0.8f, 1.2f, 0.3f),
-            new Style("lostriver", 0.8f, 1, 1.3f, 0, 2.2f, 1.6f),          // clear water exposes chunk edges under the brine
-            new Style("precursor_lostriver", 0.8f, 1, 1.3f, 0, 2.2f, 1.6f),
-            new Style("ilz", 1.2f, 1.05f, 0.8f, 0.5f, 2.5f, 2) { below = true },
-            new Style("alz", 1.2f, 1.05f, 0.8f, 0.5f, 2.5f, 2) { below = true },
-            new Style("lava", 1.2f, 1.05f, 0.8f, 0.5f, 2.5f, 2) { below = true },
-            new Style("inactivelava", 1.5f, 0.85f, 0.6f, 0.5f, 2.5f, 2),
-            new Style("jellyshroom", 1.3f, 0.85f, 1.3f, 0.7f, 2.2f, 1.5f),
+            new Style("lostriver", 0.8f, 1, 1.3f, 0, 2.2f, 1.6f) { haze = Ghost },          // clear water exposes chunk edges under the brine
+            new Style("precursor_lostriver", 0.8f, 1, 1.3f, 0, 2.2f, 1.6f) { haze = Ghost },
+            new Style("ilz", 1.2f, 1.05f, 0.8f, 0.5f, 2.5f, 2) { below = true, haze = Ember },
+            new Style("alz", 1.2f, 1.05f, 0.8f, 0.5f, 2.5f, 2) { below = true, haze = Ember },
+            new Style("lava", 1.2f, 1.05f, 0.8f, 0.5f, 2.5f, 2) { below = true, haze = Ember },
+            new Style("inactivelava", 1.5f, 0.85f, 0.6f, 0.5f, 2.5f, 2) { haze = Ember * 0.5f },
+            new Style("jellyshroom", 1.3f, 0.85f, 1.3f, 0.7f, 2.2f, 1.5f) { haze = new Vector3(0.04f, 0.008f, 0.045f) },
             new Style("mushroomforest", 1.1f, 1.02f, 1, 1, 1.2f, 1),
-            new Style("bloodkelp", 1.15f, 0.9f, 1, 1, 1.6f, 1.4f),
-            new Style("grandreef", 0.95f, 1, 1.05f, 1, 1.4f, 1.2f),
-            new Style("deepgrandreef", 0.95f, 1, 1.05f, 1, 1.6f, 1.2f),
-            new Style("kooshzone", 1.1f, 1, 1, 1, 1.5f, 1.2f),
+            new Style("bloodkelp", 1.15f, 0.9f, 1, 1, 1.6f, 1.4f) { haze = new Vector3(0.022f, 0.006f, 0.012f) },
+            new Style("grandreef", 0.95f, 1, 1.05f, 1, 1.4f, 1.2f) { haze = Violet },
+            new Style("deepgrandreef", 0.95f, 1, 1.05f, 1, 1.6f, 1.2f) { haze = Violet },
+            new Style("kooshzone", 1.1f, 1, 1, 1, 1.5f, 1.2f) { haze = Violet },
             new Style("crashedship", 1.1f, 0.95f, 0.9f, 1, 1.5f, 1),
             new Style("", 1.15f, 1.12f, 0.8f, 1, 1, 1),
         };
         internal float Clarity = 1;
-        Vector3 tint = Vector3.one;
+        Vector3 tint = Vector3.one, haze;
         float lift = 1, glowGain = 1, below, nextStyle;
         Style style = Styles[Styles.Length - 1];
 
@@ -484,11 +485,14 @@ namespace Regraphiced
             }
             float k = reset ? 1 : 1 - Mathf.Exp(-Time.unscaledDeltaTime);
             tint = Vector3.Lerp(tint, style.tint, k);
+            haze = Vector3.Lerp(haze, style.haze, k);
             Clarity = Mathf.Lerp(Clarity, style.clarity, k);
             lift = Mathf.Lerp(lift, style.lift, k);
             glowGain = Mathf.Lerp(glowGain, style.glow, k);
             below = Mathf.Lerp(below, style.below ? 1 : 0, k);
             mat.SetFloat("_RgBelow", below);
+            var deep = haze * Plugin.DeepGlow.Value * extinction.w * Plugin.Mood.Value;
+            mat.SetVector("_RgDeep", new Vector4(deep.x, deep.y, deep.z, style.clarity == 0 ? -1 : below));
             mat.SetFloat("_RgLiving", Plugin.LivingGlow.Value);
             bool aurora = style.prefix == "crashedship";
             float f = Plugin.DarkBrightness.Value * lift * (extinction.w > 0 ? 1 : aurora ? 0.5f : 0);

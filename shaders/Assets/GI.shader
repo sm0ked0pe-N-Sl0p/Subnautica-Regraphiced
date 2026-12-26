@@ -232,6 +232,7 @@ Shader "Hidden/Regraphiced/GI"
     float4 _RgSunColor, _RgSunDir;   // dir.w = cookie scale
     sampler2D _RgCookie;             // caustics; averages 0.14
     sampler3D _RgNoise;
+    float _RgTime;
     float4 _RgBeam;                  // drift so far, contrast, share of the game's lively pattern
     float4 _RgShaft;                 // sun strength, lamp strength, max distance, -
     #define MAX_LAMPS 8
@@ -384,6 +385,7 @@ Shader "Hidden/Regraphiced/GI"
         return float4(add * albedo, lerp(1, ao, _RgParams2.y));
     }
 
+    float4 _RgDeep;                  // glow of the deep water (rgb), how much of it comes from below
     float4 Lamps(v2f i) : SV_Target
     {
         float3 view = ViewPos(i.uv, min(EyeRaw(i.uv), 200));
@@ -418,6 +420,22 @@ Shader "Hidden/Regraphiced/GI"
         sum *= _RgScatter.rgb * _RgShaft.y;
         float over = Lum(sum) * tex2Dlod(_RgExposure, 0.5).r / 0.3;
         sum /= sqrt(1 + over * over);
+        if (any(_RgDeep.rgb > 0))
+        {
+            // Drifting banks of glowing haze, so walls and creatures stand out as shapes against it.
+            float far = min(dist, 140), glow = 0;
+            for (int k = 0; k < 5; k++)
+            {
+                float t = far * (k + jitter) / 5;
+                float3 p = o + rd * t;
+                float n = tex3Dlod(_RgNoise, float4(p / 85 + _RgTime * float3(0.004, 0.0015, 0.003), 0)).r * 0.65 + tex3Dlod(_RgNoise, float4(p / 31 - _RgTime * 0.004, 0)).r * 0.35;
+                glow += smoothstep(0.36, 0.58, n) * exp(-t / 60) * smoothstep(3, 18, t);
+            }
+            glow *= far / 5 / 40 * lerp(1, clamp(0.9 - 1.3 * rd.y, 0.15, 2.2), max(_RgDeep.w, 0));
+            // The brine is transparent, so the depth there is that of its bed and would cut the haze along the shore.
+            if (_RgDeep.w < 0) glow *= smoothstep(-0.12, 0.04, rd.y);
+            sum += _RgDeep.rgb * glow;
+        }
         return float4(sum, 0);
     }
 
@@ -568,7 +586,6 @@ Shader "Hidden/Regraphiced/GI"
 
     // Drifting specks that light up in sunbeams and lamps. Six vertices each, wrapped around the camera.
     float4x4 _RgGpuVP;
-    float _RgTime;
     struct Speck { float4 pos : SV_POSITION; float2 quad : TEXCOORD0; float3 scr : TEXCOORD1; float3 col : TEXCOORD2; };
 
     Speck SnowVert(uint id : SV_VertexID)
