@@ -13,6 +13,7 @@ namespace Regraphiced
             var p = __instance;
             int t = p.AddTab("Regraphiced");
             Toggle(p, t, "Enabled (F8)", Plugin.Enabled);
+            p.AddButton(t, Updater.Label, Updater.Click);
 
             p.AddHeading(t, "Brightness and colour");
             Slider(p, t, "Dark area brightness", Plugin.DarkBrightness);
@@ -40,6 +41,7 @@ namespace Regraphiced
 
             p.AddHeading(t, "Performance");
             Toggle(p, t, "Sharper textures", Plugin.SharpTextures);
+            Toggle(p, t, "Make textures while playing" + TextureMaker.Progress, Plugin.MakeTextures);
             Toggle(p, t, "Bounce light and shadows", Plugin.Gi);
             Slider(p, t, "Lighting resolution", Plugin.GiScale);
             Slider(p, t, "Reflections", Plugin.Reflections);

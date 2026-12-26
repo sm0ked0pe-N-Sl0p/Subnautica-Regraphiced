@@ -15,6 +15,8 @@ namespace Regraphiced
     {
         static string dir;
 
+        internal static bool Active => !string.IsNullOrEmpty(dir);   // captures freeze time but should count as play
+
         internal static void TryStart()
         {
             dir = Environment.GetEnvironmentVariable("REGRAPHICED_SHOTS");
@@ -98,6 +100,20 @@ namespace Regraphiced
                 }
                 else
                 {
+                // Press the update button until the game closes itself (see update-test.sh).
+                if (Environment.GetEnvironmentVariable("REGRAPHICED_MENU") == "update")
+                {
+                    for (int i = 0; i < 6; i++)
+                    {
+                        Plugin.Log.LogInfo("shots: version " + Plugin.Version + ", button says: " + Updater.Label);
+                        ScreenCapture.CaptureScreenshot(Path.Combine(dir, Plugin.Version + "-" + i + ".png"));
+                        yield return new WaitForSecondsRealtime(1);
+                        Updater.Click();
+                        yield return new WaitForSecondsRealtime(3);
+                    }
+                    Application.Quit();
+                    yield break;
+                }
                 if (Environment.GetEnvironmentVariable("REGRAPHICED_MENU") == "main")
                 {
                     MainMenuRightSide.main.OpenGroup("Options");

@@ -17,7 +17,11 @@ if [ "${1:-}" = shaders ]; then
   [ -f "$P/shaders/bin/regraphiced" ] || { echo "SHADER BUILD FAILED, see dl/unity.log"; exit 1; }
 fi
 dotnet build "$P/src" -c Release -v q --nologo
+dotnet build "$P/patcher" -c Release -v q --nologo
 D=$P/game/BepInEx/plugins/Regraphiced
-mkdir -p "$D"
+R=$P/game/BepInEx/regraphiced
+mkdir -p "$D" "$R" "$P/game/BepInEx/patchers"
+cp "$P/patcher/bin/Release/net472/Regraphiced.Patcher.dll" "$P/game/BepInEx/patchers/"
+cp "$P"/textures/{bake.py,manifest.tsv,SOURCES.md} "$R/"
 cp "$P/src/bin/Release/net472/Regraphiced.dll" "$P/shaders/bin/regraphiced" "$D/"
 echo "installed to $D"

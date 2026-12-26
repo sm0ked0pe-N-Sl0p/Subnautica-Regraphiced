@@ -3,6 +3,9 @@
 
   bake.py <game folder> <realesrgan-ncnn-vulkan binary> <output folder> [name filter]
 
+The mod runs this in the background with GENTLE=1: small GPU jobs, and it stops as soon as its input closes,
+so it never outlives the game. Finished files are kept, and the next run carries on from there.
+
 Needs: pip install UnityPy numpy etcpak pillow, and realesrgan-ncnn-vulkan from
 https://github.com/xinntao/Real-ESRGAN/releases. Reads the game, never writes to it.
 manifest.tsv columns: name, width, height, bundle, path id, kind, arg, role (color or normal)
@@ -10,13 +13,46 @@ manifest.tsv columns: name, width, height, bundle, path id, kind, arg, role (col
   kind up:   AI upscale, arg is the factor
 Output .rgt: magic, format (0 BC7, 1 BC3), width, height, mip count, then raw mip data.
 """
-import io, os, struct, subprocess, sys, tempfile, urllib.request, zipfile
+import ctypes, hashlib, io, os, struct, subprocess, sys, tempfile, threading, types, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
+sys.modules.setdefault('fmod_toolkit', types.ModuleType('fmod_toolkit'))   # sound only, and not free to ship
 import etcpak, numpy as np, UnityPy
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAD = 16
+GENTLE = os.environ.get('GENTLE') == '1'
+child = None
+lock, running = threading.Lock(), threading.Event()
+running.set()
+
+
+def freeze(on):
+    if child: getattr(ctypes.windll.ntdll, 'NtSuspendProcess' if on else 'NtResumeProcess')(ctypes.c_void_p(int(child._handle)))
+
+
+def obey_parent():
+    """The game sends p to pause and r to resume. Its end closes the pipe, and that ends this too."""
+    while c := os.read(0, 1):
+        with lock:
+            if c == b'p' and running.is_set(): running.clear(); freeze(True)
+            elif c == b'r' and not running.is_set(): running.set(); freeze(False)
+    with lock:
+        if child: child.kill()
+        os._exit(3)
+
+
+def upscale(esrgan, src, dst):
+    global child
+    exe = os.path.abspath(esrgan)
+    cmd = [exe, '-i', src, '-o', dst, '-n', 'realesrgan-x4plus', '-m', os.path.join(os.path.dirname(exe), 'models')]
+    if GENTLE: cmd += ['-t', '64', '-j', '1:1:1']
+    running.wait()
+    with lock:
+        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not running.is_set(): freeze(True)
+    if child.wait(): raise SystemExit('the upscaler failed; it needs a graphics card with Vulkan')
+    with lock: child = None
 
 
 def fit(a, w, h):
@@ -143,16 +179,28 @@ def main():
     want = sys.argv[4] if len(sys.argv) > 4 else ''
     data = os.path.join(game, 'Subnautica_Data')
     os.makedirs(out, exist_ok=True)
-    rows = [l.rstrip('\n').split('\t') for l in open(os.path.join(HERE, 'manifest.tsv')) if l.strip() and not l.startswith('#')]
+    if GENTLE: threading.Thread(target=obey_parent, daemon=True).start()
+    manifest = open(os.path.join(HERE, 'manifest.tsv'), 'rb').read()
+    rows = [l.split('\t') for l in manifest.decode().splitlines() if l.strip() and not l.startswith('#')]
     # Named after the original's size too: different textures sometimes share a name.
     target = lambda r: os.path.join(out, f'{r[0]}_{r[1]}x{r[2]}.rgt')
-    rows = [r for r in rows if want in r[0] and not os.path.exists(target(r))]
+    # made.tsv remembers the recipe behind each file, so an update only remakes what changed.
+    made_path = os.path.join(out, 'made.tsv')
+    made = dict(l.rstrip('\n').split('\t', 1) for l in open(made_path)) if os.path.exists(made_path) else {}
+    key, recipe = (lambda r: os.path.basename(target(r))), (lambda r: '\t'.join(r[5:]))
+    def note(r):
+        with open(made_path, 'a') as f: f.write(key(r) + '\t' + recipe(r) + '\n')
+    total = len(rows)
+    for r in rows:
+        if os.path.exists(target(r)) and key(r) not in made: made[key(r)] = recipe(r); note(r)
+    rows = [r for r in rows if want in r[0] and not (os.path.exists(target(r)) and made.get(key(r)) == recipe(r))]
     rows.sort(key=lambda r: r[3])
-    print(len(rows), 'to bake', flush=True)
+    print('progress', total - len(rows), total, flush=True)
     for m in {r[6].split(':')[0] for r in rows if r[5] == 'cc0'}: fetch(m)
     env_path, env = None, None
-    for start in range(0, len(rows), 40):
-        batch, jobs = rows[start:start + 40], []
+    size = 6 if GENTLE else 40
+    for start in range(0, len(rows), size):
+        batch, jobs = rows[start:start + size], []
         with tempfile.TemporaryDirectory() as t:
             os.makedirs(t + '/in'); os.makedirs(t + '/out')
             for n, r in enumerate(batch):
@@ -167,9 +215,7 @@ def main():
                     rgb = decode_normal(a) * 0.5 + 0.5 if r[7] == 'normal' else a[..., :3]
                     rgb = np.pad(rgb, ((PAD, PAD), (PAD, PAD), (0, 0)), mode='wrap')
                     Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)).save(f'{t}/in/{n}.png')
-            if os.listdir(t + '/in'):
-                subprocess.run([os.path.abspath(esrgan), '-i', t + '/in', '-o', t + '/out', '-n', 'realesrgan-x4plus', '-m', os.path.join(os.path.dirname(os.path.abspath(esrgan)), 'models')],
-                               check=True, stderr=subprocess.DEVNULL)
+            if os.listdir(t + '/in'): upscale(esrgan, t + '/in', t + '/out')
 
             def work(j):
                 n, r, a = j
@@ -181,8 +227,12 @@ def main():
                     Image.fromarray((np.clip(v, 0, 1) * 255).astype(np.uint8)).save(os.path.join(os.environ['PREVIEW'], r[0] + '.png'))
                 save(target(r) + '.part', img[::-1], normal)
                 os.replace(target(r) + '.part', target(r))
-            with ThreadPoolExecutor(4) as ex: list(ex.map(work, jobs))
-        print(min(start + 40, len(rows)), 'done', flush=True)
+                note(r)
+            with ThreadPoolExecutor(1 if GENTLE else 4) as ex: list(ex.map(work, jobs))
+        print('progress', total - len(rows) + min(start + size, len(rows)), total, flush=True)
+    # The mod compares this with the manifest to see whether anything is left to do.
+    if not want:
+        with open(os.path.join(out, 'complete.txt'), 'w') as f: f.write(hashlib.sha256(manifest).hexdigest())
 
 
 if __name__ == '__main__': main()

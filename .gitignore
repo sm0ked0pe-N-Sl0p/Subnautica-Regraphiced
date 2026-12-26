@@ -14,3 +14,5 @@ local.env
 dist/
 textures/cc0/
 __pycache__/
+patcher/bin/
+patcher/obj/

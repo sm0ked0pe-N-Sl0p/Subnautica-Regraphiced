@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -32,13 +33,29 @@ namespace Regraphiced
         void Start()
         {
             main = this;
-            var dir = Path.Combine(Path.GetDirectoryName(typeof(Plugin).Assembly.Location), "textures");
-            if (Directory.Exists(dir))
-                foreach (var f in Directory.GetFiles(dir, "*.rgt", SearchOption.AllDirectories))
-                    files[Path.GetFileNameWithoutExtension(f)] = new Entry { path = f };
-            Plugin.Log.LogInfo($"textures: {files.Count} replacements found");
-            if (files.Count == 0) { enabled = false; return; }
+            Find();
             new Thread(ReadFiles) { IsBackground = true }.Start();
+        }
+
+        void Find()
+        {
+            if (Directory.Exists(TextureMaker.Folder))
+                foreach (var f in Directory.GetFiles(TextureMaker.Folder, "*.rgt", SearchOption.AllDirectories))
+                {
+                    var name = Path.GetFileNameWithoutExtension(f);
+                    if (!files.ContainsKey(name)) files[name] = new Entry { path = f };
+                }
+            Plugin.Log.LogInfo($"textures: {files.Count} replacements found");
+            enabled = files.Count > 0;
+        }
+
+        // Picks up newly made files. True if some already in use were remade, which needs a restart to show.
+        internal static bool Rescan(System.DateTime since)
+        {
+            var remade = main.files.Values.Any(e => e.sharp != null && File.GetLastWriteTimeUtc(e.path) > since);
+            main.Find();
+            foreach (var id in main.known.Where(k => k.Value == null).Select(k => k.Key).ToList()) main.known.Remove(id);
+            return remade;
         }
 
         void OnDestroy() => wanted.CompleteAdding();

@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 
 namespace Regraphiced
 {
-    [BepInPlugin("sm0ked0pe-N-Sl0p.regraphiced", "Regraphiced", "0.1.0")]
+    [BepInPlugin("sm0ked0pe-N-Sl0p.regraphiced", "Regraphiced", Version)]
     public class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
@@ -17,9 +17,11 @@ namespace Regraphiced
         internal static ConfigEntry<float> GiRadius, GiThickness, GiIntensity, AoPower, AoRadius, AoDirect, GiScale, ProbeIntensity,
             SunShafts, LampShafts, ShaftMotion, ShaftContrast, Sharpness, Contrast, Vibrance, LivingGlow, Vignette, Grain, SplitTone,
             Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, Reflections;
-        internal static ConfigEntry<bool> SurfaceStyle, SharpTextures, Sky, PlanetRings;
+        internal static ConfigEntry<int> TextureMinFps;
+        internal static ConfigEntry<bool> SurfaceStyle, SharpTextures, Sky, PlanetRings, MakeTextures, CheckUpdates;
         internal static float StockBloom = -1;
         internal static ConfigEntry<int> GiHistory, LampShadows;
+        internal const string Version = "1.0.0";
         internal static ConfigEntry<DebugMode> DebugView;
         static ConfigEntry<KeyboardShortcut> toggleKey;
         static AssetBundle bundle;
@@ -35,6 +37,9 @@ namespace Regraphiced
             Taa = Config.Bind("Image", "TemporalAA", true, "Use the game's TAA instead of FXAA.");
             Aces = Config.Bind("Image", "AcesTonemapping", true, "Use the game's ACES colour grading.");
             SharpTextures = Config.Bind("Image", "SharpTextures", true, "Use the higher resolution textures in the textures folder.");
+            MakeTextures = Config.Bind("Image", "MakeTexturesInBackground", true, "Make the sharper textures from your own game files while you play. Turn off to pause.");
+            TextureMinFps = Config.Bind("Image", "TextureMakerMinFps", 60, new ConfigDescription("Texture making pauses during play when the game runs slower than this.", new AcceptableValueRange<int>(20, 240)));
+            CheckUpdates = Config.Bind("General", "CheckForUpdates", true, "Ask GitHub for a newer version when the game starts. Nothing is installed until you click update.");
             Gi = Config.Bind("GI", "Enabled", true, "AO, bounce light and light shafts. Replaces the game's AO.");
             GiRadius = Config.Bind("GI", "BounceRadius", 12f, new ConfigDescription("Reach of bounce light in metres.", new AcceptableValueRange<float>(0.5f, 40f)));
             GiThickness = Config.Bind("GI", "Thickness", 0.5f, new ConfigDescription("Assumed object thickness in metres.", new AcceptableValueRange<float>(0.05f, 5f)));
@@ -88,7 +93,10 @@ namespace Regraphiced
             new Harmony("sm0ked0pe-N-Sl0p.regraphiced").PatchAll();
             SpawnHidden<Driver>("Regraphiced");
             SpawnHidden<WaterFx>("RegraphicedWater");
+            SpawnHidden<Toast>("RegraphicedToast");
             SpawnHidden<Textures>("RegraphicedTextures");
+            SpawnHidden<TextureMaker>("RegraphicedTextureMaker");
+            SpawnHidden<Updater>("RegraphicedUpdater");
             Shots.TryStart();
         }
 
