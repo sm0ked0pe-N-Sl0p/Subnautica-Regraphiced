@@ -21,7 +21,7 @@ namespace Regraphiced
         internal static ConfigEntry<bool> SurfaceStyle, OpenSea, SharpTextures, Sky, CinematicDay, PlanetRings, MakeTextures, CheckUpdates;
         internal static float StockBloom = -1;
         internal static ConfigEntry<int> GiHistory, LampShadows;
-        internal const string Version = "1.0.1";
+        internal const string Version = "1.1.0";
         internal static ConfigEntry<DebugMode> DebugView;
         static ConfigEntry<KeyboardShortcut> toggleKey;
         static AssetBundle bundle;
