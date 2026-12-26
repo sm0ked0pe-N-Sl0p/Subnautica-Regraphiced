@@ -14,7 +14,8 @@ if [ "${1:-}" = shaders ]; then
   LD_LIBRARY_PATH=$P/unity/lib "$P/unity/Editor/Unity" \
     -quit -projectPath "$P/shaders" -executeMethod Build.Bundle -logFile "$P/dl/unity.log" || true
   grep -iE 'shader error|shader warning|error CS' "$P/dl/unity.log" || true
-  [ -f "$P/shaders/bin/regraphiced" ] || { echo "SHADER BUILD FAILED, see dl/unity.log"; exit 1; }
+  # A broken shader still makes a bundle.
+  [ -f "$P/shaders/bin/regraphiced" ] && ! grep -qi 'shader error' "$P/dl/unity.log" || { echo "SHADER BUILD FAILED, see dl/unity.log"; exit 1; }
 fi
 dotnet build "$P/src" -c Release -v q --nologo
 dotnet build "$P/patcher" -c Release -v q --nologo
