@@ -1,5 +1,5 @@
 """Writes manifest.tsv from an index of the game's textures and the material dumps of scouting runs.
-select.py <index.json> <minimum screen weight> <materials.tsv>..."""
+scenery.py <index.json> <minimum screen weight> <materials.tsv>..."""
 import collections, json, re, sys, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 # game texture stem: (ambientCG material, normal strength against the original)
