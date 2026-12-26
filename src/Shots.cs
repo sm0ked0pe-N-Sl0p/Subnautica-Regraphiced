@@ -493,6 +493,18 @@ namespace Regraphiced
                         Time.timeScale = 0;
                         continue;
                     }
+                    // "gun" scenes: the Sunbeam is shot down, second by second. "gunlook" follows the ship instead of the given view.
+                    if (mode == "motion" && name.StartsWith("gun"))
+                    {
+                        foreach (bool mine in new[] { false, true })
+                        {
+                            Plugin.Sunbeam.Value = mine;
+                            Plugin.Refresh();
+                            yield return PlayGun(name, mine ? "new" : "old", pos, yaw, pitch);
+                        }
+                        Time.timeScale = 0;
+                        continue;
+                    }
                     if (mode == "motion")
                     {
                         for (int i = 60; i >= 0; i--) { Aim(yaw + i, pitch); yield return null; }
@@ -506,6 +518,40 @@ namespace Regraphiced
                     ScreenCapture.CaptureScreenshot(Path.Combine(dir, $"{name}-{mode}.png"));
                     for (int i = 0; i < 5; i++) yield return null;
                     Plugin.Log.LogInfo($"shots: {name} {mode} {ms:F2} ms tex={Textures.Megabytes}MB gfx={UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() >> 20}MB {GiRenderer.Main?.LampReport()} cam={MainCamera.camera.transform.position}");
+                }
+            }
+
+            static IEnumerator PlayGun(string name, string tag, Vector3 pos, float yaw, float pitch)
+            {
+                var x = VFXSunbeam.main;
+                var site = StoryGoalCustomEventHandler.main;
+                var gun = PrecursorGunStoryEvents.main;
+                Plugin.Log.LogInfo($"shots: gun site={site.landingSiteLocation} r={site.landingSiteRadius} approach={x.shipApproachDuration} warmup={x.warmupDuration} beamDelay={x.beamDelay} beam={x.beamDuration} blast={x.explosionDelay} chunks={x.chunksAmount}x{x.chunksSpawnDelay} clouds={x.cloudsColorDuration} at={x.transform.position} gun={(gun == null ? "none" : gun.gunAim.gunArm.position.ToString())}");
+                Time.timeScale = 1;
+                if (gun != null) gun.GunTakeAim();
+                for (float t = 0; t < 12; t += Time.deltaTime) { Player.main.SetPosition(pos); Aim(yaw, pitch); yield return null; }
+                x.PlaySequence();
+                float start = Time.time, end = x.shipApproachDuration + x.warmupDuration;
+                var dumped = new System.Collections.Generic.HashSet<int>();
+                foreach (float at in new[] { 3, end - 5, end - 2, end - 0.5f, end + 0.5f, end + 1.2f, end + 1.7f, end + 2.3f, end + 3, end + 4, end + 6, end + 9, end + 14, end + 22 })
+                {
+                    while (Time.time - start < at)
+                    {
+                        Player.main.SetPosition(pos);
+                        var e = Quaternion.LookRotation(x.targetInitPos - pos).eulerAngles;
+                        if (name.StartsWith("gunlook")) Aim(e.y, Mathf.DeltaAngle(0, e.x)); else Aim(yaw, pitch);
+                        yield return null;
+                    }
+                    ScreenCapture.CaptureScreenshot(Path.Combine(dir, $"{name}-{tag}{at:00.0}.png"));
+                    Plugin.Log.LogInfo($"shots: gun {tag} t={at:F1} ship={x.targetInitPos} dt={Time.smoothDeltaTime * 1000:F1} ms clouds={x.GetCloudsColor()}");
+                    foreach (var r in FindObjectsOfType<Renderer>())
+                    {
+                        var top = r.transform; while (top.parent != null && !top.name.EndsWith("(Clone)")) top = top.parent;
+                        if (!ShipFx.Path(r.transform).ToLower().Contains("sunbeam") && !ShipFx.Path(r.transform).Contains("PrecursorGunFX") && !top.name.ToLower().Contains("gun") || !dumped.Add(r.GetInstanceID())) continue;
+                        var q = r.GetComponent<ParticleSystem>(); var m = r.sharedMaterial;
+                        File.AppendAllText(Path.Combine(dir, name + "-gun.tsv"), $"{tag}\t{at:F1}\t{ShipFx.Path(r.transform)}\t{r.GetType().Name}\t{r.transform.position}\tscale={r.transform.lossyScale}\tbounds={r.bounds.size}\t{(q == null ? "" : $"alive={q.particleCount} life={q.main.startLifetime.constantMax} size={q.main.startSize.constantMax} delay={q.main.startDelay.constantMax}")}\tmat={m?.name}:{m?.shader.name}\ttex={(m != null && m.HasProperty("_MainTex") ? m.mainTexture?.name + " " + m.mainTexture?.width : "")}\n");
+                    }
+                    yield return null;
                 }
             }
 
