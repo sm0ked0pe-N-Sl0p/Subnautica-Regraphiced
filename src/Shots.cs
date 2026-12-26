@@ -272,6 +272,13 @@ namespace Regraphiced
                     Player.main.SetCurrentSub(sub, true);
                     pos = sub.GetComponentInChildren<RespawnPoint>(true).GetSpawnPosition();
                 }
+                // "...whole" and "...wreck" show the Aurora before and after it blows up.
+                bool wreck = name.Contains("wreck"), ship = wreck || name.Contains("whole");
+                if (ship)
+                {
+                    CrashedShipExploder.main.timeToStartCountdown = DayNightCycle.main.timePassedAsFloat + (wreck ? -5000 : 50000);
+                    AccessTools.Method(typeof(CrashedShipExploder), "SwapModels").Invoke(CrashedShipExploder.main, new object[] { wreck });
+                }
                 var body = Player.main.GetComponent<Rigidbody>();
                 float until = Time.realtimeSinceStartup + 10;
                 float cap = until + 60;
@@ -422,6 +429,7 @@ namespace Regraphiced
                         lamp.transform.rotation = t.rotation;
                     }
                 }
+                if (ship && Environment.GetEnvironmentVariable("REGRAPHICED_FX") != null) DumpFx(Path.Combine(dir, name + "-fx.tsv"), CrashedShipExploder.main.transform);
                 Plugin.Log.LogInfo($"shots: {name} fx {WaterFx.Main?.Report()} planet textures {uSkyManager.main.planetTexture} {uSkyManager.main.planetTexture.width} {uSkyManager.main.planetNormalMap}");
                 GiRenderer.ForceEvent = name.Contains("curtains") ? "curtains" : name.StartsWith("storm") ? "storm" : "";
                 Plugin.PlanetRings.Value = name.Contains("rings");
@@ -450,12 +458,41 @@ namespace Regraphiced
                         Plugin.CloudBeams.Value = Plugin.CloudShadows.Value = Plugin.DeepGlow.Value = now ? 1 : 0;
                         Plugin.SurfaceStyle.Value = now;
                     }
+                    if (ship) Plugin.ShipSmoke.Value = Plugin.ShipFire.Value = Plugin.HotWreck.Value = Plugin.Embers.Value = mode != "oldtex" ? 1 : 0;
+                    if (ship || name.StartsWith("fire")) Plugin.SoftFire.Value = mode != "oldtex";
                     if (name.StartsWith("sea") && !name.StartsWith("seamoth")) Plugin.OpenSea.Value = mode != "oldtex";
                     // In lamp scenes the middle shot is the mod without lamp shadows.
                     if (name.StartsWith("torch") || name.StartsWith("seamoth")) Plugin.LampShadows.Value = mode == "oldtex" ? 0 : 2;
                     Plugin.Refresh();
-                    for (int i = 0; i < 90; i++) { Aim(yaw, pitch); yield return null; }
+                    // Flames only show their new animation while time runs.
+                    if (name.StartsWith("fire")) Time.timeScale = 1;
+                    for (int i = 0; i < 90 || name.StartsWith("fire") && i < 260; i++) { if (name.StartsWith("fire")) Player.main.SetPosition(pos); Aim(yaw, pitch); yield return null; }
+                    Time.timeScale = 0;
                     // "motion": swing in from 60 degrees away and capture without settling, to expose ghosting.
+                    if (mode == "motion" && name.Contains("boom"))
+                    {
+                        // The blast itself, second by second. Played without the damage that goes with it.
+                        var x = CrashedShipExploder.main;
+                        foreach (bool mine in new[] { false, true })
+                        {
+                            Plugin.Explosion.Value = mine;
+                            AccessTools.Method(typeof(CrashedShipExploder), "SwapModels").Invoke(x, new object[] { false });
+                            x.timeToStartCountdown = DayNightCycle.main.timePassedAsFloat - 25;
+                            Time.timeScale = 1;
+                            AccessTools.Method(typeof(CrashedShipExploder), "PlayExplosionFX").Invoke(x, null);
+                            foreach (float at in new[] { 0.6f, 1.5f, 3, 5, 9, 16, 35 })
+                            {
+                                while (ShipFx.Age < at) { Player.main.SetPosition(pos); Aim(yaw, pitch); yield return null; }
+                                if (mine && at == 3) DumpFx(Path.Combine(dir, name + "-fx.tsv"), x.transform);
+                                ScreenCapture.CaptureScreenshot(Path.Combine(dir, $"{name}-{(mine ? "new" : "old")}{at:00.0}.png"));
+                                yield return null;
+                            }
+                        }
+                        // Let its smoke and wreckage run out, or the next scene pays for them.
+                        while (ShipFx.Age < 95) yield return null;
+                        Time.timeScale = 0;
+                        continue;
+                    }
                     if (mode == "motion")
                     {
                         for (int i = 60; i >= 0; i--) { Aim(yaw + i, pitch); yield return null; }
@@ -469,6 +506,32 @@ namespace Regraphiced
                     ScreenCapture.CaptureScreenshot(Path.Combine(dir, $"{name}-{mode}.png"));
                     for (int i = 0; i < 5; i++) yield return null;
                     Plugin.Log.LogInfo($"shots: {name} {mode} {ms:F2} ms tex={Textures.Megabytes}MB gfx={UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() >> 20}MB {GiRenderer.Main?.LampReport()} cam={MainCamera.camera.transform.position}");
+                }
+            }
+
+            // Every particle system and lamp within 1500 m of the ship.
+            static void DumpFx(string file, Transform ship)
+            {
+                Func<Transform, string> path = t => { var n = t.name; for (var q = t.parent; q != null; q = q.parent) n = q.name + "/" + n; return n; };
+                using (var o = new StreamWriter(file))
+                {
+                    o.WriteLine($"ship\t{ship.position}\t{ship.eulerAngles}\t{path(ship)}");
+                    foreach (var r in FindObjectsOfType<ParticleSystemRenderer>())
+                    {
+                        if (Vector3.Distance(r.transform.position, ship.position) > 1500) continue;
+                        var q = r.GetComponent<ParticleSystem>(); var m = r.sharedMaterial; var n = q.main; var u = q.textureSheetAnimation;
+                        o.WriteLine($"ps\t{path(r.transform)}\t{r.transform.position}\ton={r.enabled}\talive={q.particleCount}/{n.maxParticles}\trate={q.emission.rateOverTime.constant}\tlife={n.startLifetime.constantMax}\tsize={n.startSize.constantMax}\tspeed={n.startSpeed.constantMax}\tscale={r.transform.lossyScale.x:F1}\tmode={r.renderMode}\tsheet={(u.enabled ? u.numTilesX + "x" + u.numTilesY : "-")}\tmat={m?.name}\tshader={m?.shader.name}\tkeys={(m == null ? "" : string.Join(",", m.shaderKeywords))}\ttex={(m != null && m.HasProperty("_MainTex") ? m.mainTexture?.name + " " + m.mainTexture?.width + "x" + m.mainTexture?.height : "")}\tqueue={m?.renderQueue}\tcast={r.shadowCastingMode}\tbounds={r.bounds.size}");
+                    }
+                    for (int x = 360; x < 1620; x += 12)
+                        for (int z = -840; z < 440; z += 12)
+                            if (Physics.Raycast(new Vector3(x, 900, z), Vector3.down, out var hit, 895, ~0, QueryTriggerInteraction.Ignore))
+                                o.WriteLine($"top\t{x}\t{z}\t{hit.point.y:F0}\t{hit.normal.y:F2}\t{hit.collider.name}");
+                    foreach (var l in FindObjectsOfType<Light>())
+                        if (Vector3.Distance(l.transform.position, ship.position) < 1500)
+                            o.WriteLine($"light\t{path(l.transform)}\t{l.transform.position}\t{l.type} range={l.range} power={l.intensity} color={l.color} on={l.isActiveAndEnabled}");
+                    foreach (var r in ship.GetComponentsInChildren<MeshRenderer>())
+                        if (r.bounds.size.magnitude > 60)
+                            o.WriteLine($"mesh\t{path(r.transform)}\t{r.bounds.center}\t{r.bounds.size}\t{string.Join(" | ", r.sharedMaterials.Select(m => m == null ? "-" : m.name + ":" + m.shader.name + ":" + (m.HasProperty("_GlowStrength") ? m.GetFloat("_GlowStrength") : -1) + ":" + string.Join(",", m.shaderKeywords)))}");
                 }
             }
 
