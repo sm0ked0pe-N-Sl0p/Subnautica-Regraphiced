@@ -4,10 +4,12 @@ A graphics mod for the original Subnautica (Steam build 83031), built on BepInEx
 
 - Ambient occlusion and bounce light, darker and moodier depths, eye adaptation
 - Light shafts, lamp glow, and torches and headlights that cast shadows
-- New sky: sunsets, stars, volumetric clouds, auroras, storms, optional planet rings
+- New sky: towering clouds, sunbeams and cloud shadows, sunsets, stars, auroras, storms, optional planet rings
+- An open sea with swell and gusts instead of a repeating pattern, mirroring the sky
+- Glowing haze in the deep biomes
 - Silt, bubbles, vehicle wakes, caustics and clearer water
 - Screen-space reflections, sharpening and colour grading
-- Sharper textures, made on your own PC from your own copy of the game
+- Sharper textures for scenery, creatures, gear and vehicles, made on your own PC from your own copy of the game
 
 F8 switches the mod on and off in game. Settings are in Options, under the Regraphiced tab.
 It is visual only. It works alongside Nitrox, and other players do not need it.
@@ -22,6 +24,7 @@ It is visual only. It works alongside Nitrox, and other players do not need it.
 **Sharper textures** are made from your own game files, in the background, starting at the first launch. This uses
 only spare graphics power, so it can take a few hours. You can quit at any time and it carries on at the next start.
 A notice tells you when they are ready. It needs 3 GB of disk space.
+The sharpest creature textures load only on graphics cards with 10 GB of memory or more.
 
 **Updates** are offered in the main menu. The button under Options, Regraphiced downloads one and restarts the game.
 Only textures that changed are made again.
