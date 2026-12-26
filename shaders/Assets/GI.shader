@@ -472,7 +472,8 @@ Shader "Hidden/Regraphiced/GI"
         float3 hot = 0;
         if (_RgWind.w > 0 && w.y > -30)
         {
-            add += FireLight(w, WorldNormal(i.uv)) * ao * 4 * (1 - 0.95 * _RgIndoors);
+            // Little of it gets far into the water.
+            add += FireLight(w, WorldNormal(i.uv)) * ao * 4 * (1 - 0.95 * _RgIndoors) * exp(min(w.y, 0) / 5);
             hot = HotMetal(w, albedo) * (1 - _RgIndoors);
         }
         return float4(add * albedo + hot, lerp(1, ao, _RgParams2.y));
