@@ -14,7 +14,8 @@ cp -r "$T/update" "$T/full"
 cp -r --parents winhttp.dll doorstop_config.ini .doorstop_version BepInEx/core BepInEx/patchers/Regraphiced.Patcher.dll "$T/full"
 unzip -q "$P/dist/Regraphiced-texture-tool.zip" -d "$T/full/BepInEx/regraphiced"
 cat >> "$T/full/BepInEx/regraphiced/LICENSES.txt" <<'L'
-BepInEx 5 (LGPL-2.1), with HarmonyX, MonoMod and Mono.Cecil (MIT) and UnityDoorstop      https://github.com/BepInEx/BepInEx
+BepInEx 5, HarmonyX, MonoMod and Mono.Cecil (MIT)   https://github.com/BepInEx/BepInEx
+UnityDoorstop (winhttp.dll, LGPL-2.1)               https://github.com/NeighTools/UnityDoorstop
 L
 for l in BepInEx/BepInEx/v5-lts xinntao/Real-ESRGAN/master xinntao/Real-ESRGAN-ncnn-vulkan/master; do
   f=$P/dl/toolsrc/LICENSE-$(echo "$l" | cut -d/ -f2).txt
