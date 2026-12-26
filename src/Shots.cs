@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -211,6 +212,8 @@ namespace Regraphiced
                 {
                     Player.main.ToNormalMode(false);
                     Player.main.transform.parent = null;
+                    // Otherwise the Seamoth's heading is added to every later scene's.
+                    Player.main.transform.rotation = Quaternion.identity;
                     Destroy(ride.gameObject);
                     ride = null;
                 }
@@ -228,7 +231,7 @@ namespace Regraphiced
                 }
                 if (name.StartsWith("torch"))
                 {
-                    var task = CraftData.GetPrefabForTechTypeAsync(TechType.Flashlight, false); yield return task; result.Set(task.GetResult());
+                    var task = CraftData.GetPrefabForTechTypeAsync(name.Contains("scan") ? TechType.Scanner : TechType.Flashlight, false); yield return task; result.Set(task.GetResult());
                     var go = Instantiate(result.Get());
                     go.SetActive(true);
                     Inventory.main.ForcePickup(go.GetComponent<Pickupable>());
@@ -238,9 +241,8 @@ namespace Regraphiced
                         if (item.item.gameObject == go) slots.Bind(0, item);
                     slots.SelectImmediate(0);
                     yield return new WaitForSecondsRealtime(5);
-                    var toggle = go.GetComponent<FlashLight>().toggleLights;
-                    toggle.SetLightsActive(true);
-                    toggle.lightsParent.SetActive(true);
+                    var toggle = go.GetComponent<FlashLight>()?.toggleLights;
+                    if (toggle != null) { toggle.SetLightsActive(true); toggle.lightsParent.SetActive(true); }
                 }
                 foreach (var l in FindObjectsOfType<Light>())
                     if (l.type == LightType.Spot && l.isActiveAndEnabled && Vector3.Distance(l.transform.position, pos) < 30)
@@ -253,6 +255,23 @@ namespace Regraphiced
                 DayNightCycle.main.SetDayNightTime(time);
                 if (name.StartsWith("seamoth")) { Player.main.SetPosition(pos); yield return new WaitForSecondsRealtime(3); }
                 if (!name.StartsWith("torch")) yield return Equip(name, pos, yaw, pitch);
+                if (name.StartsWith("cyclops"))
+                {
+                    Player.main.SetPosition(pos);
+                    yield return new WaitForSecondsRealtime(3);
+                    var sub = FindObjectsOfType<SubRoot>().FirstOrDefault(x => x.isCyclops);
+                    if (sub == null)
+                    {
+                        DevConsole.SendConsoleCommand("sub cyclops");
+                        for (float t = 0; t < 30 && sub == null; t += Time.unscaledDeltaTime) { yield return null; sub = FindObjectsOfType<SubRoot>().FirstOrDefault(x => x.isCyclops); }
+                        yield return new WaitForSecondsRealtime(3);
+                    }
+                    if (sub == null) { Plugin.Log.LogWarning("shots: no cyclops"); yield break; }
+                    sub.GetComponent<Rigidbody>().isKinematic = true;
+                    sub.transform.SetPositionAndRotation(pos, Quaternion.identity);
+                    Player.main.SetCurrentSub(sub, true);
+                    pos = sub.GetComponentInChildren<RespawnPoint>(true).GetSpawnPosition();
+                }
                 var body = Player.main.GetComponent<Rigidbody>();
                 float until = Time.realtimeSinceStartup + 10;
                 float cap = until + 60;
@@ -337,6 +356,39 @@ namespace Regraphiced
                         Aim(yaw, pitch);
                         yield return null;
                     }
+                // "glare": someone else's Seamoth, headlights in our face.
+                if (name.StartsWith("glare"))
+                {
+                    var task = CraftData.GetPrefabForTechTypeAsync(TechType.Seamoth, false);
+                    yield return task;
+                    var look = Quaternion.Euler(0, yaw, 0);
+                    var go = Instantiate(task.GetResult(), pos + look * new Vector3(0, 0.5f, 9), look * Quaternion.Euler(0, 180, 0));
+                    go.SetActive(true);
+                    go.GetComponent<Rigidbody>().isKinematic = true;
+                    yield return new WaitForSecondsRealtime(1);
+                    foreach (var e in go.GetComponentsInChildren<EnergyMixin>()) yield return e.SpawnDefaultAsync(1, new TaskResult<bool>());
+                    var t = go.GetComponent<SeaMoth>().toggleLights;
+                    t.SetLightsActive(true); t.lightsParent.SetActive(true);
+                    yield return new WaitForSecondsRealtime(1);
+                    t.lightsParent.SetActive(true);
+                    foreach (var l in go.GetComponentsInChildren<Light>()) Plugin.Log.LogInfo($"shots: glare light {l.name} on={l.isActiveAndEnabled} power={l.intensity} range={l.range}");
+                }
+                // "beastReaperLeviathan": that creature, side on, right in front.
+                if (name.StartsWith("beast"))
+                {
+                    var type = (TechType)Enum.Parse(typeof(TechType), name.Substring(5));
+                    var task = CraftData.GetPrefabForTechTypeAsync(type, false);
+                    yield return task;
+                    var look = Quaternion.Euler(0, yaw, 0);
+                    var go = Instantiate(task.GetResult(), pos + look * new Vector3(0, 0, type == TechType.Reefback ? 32 : 13), look * Quaternion.Euler(0, 130, 0));
+                    go.SetActive(true);
+                    Beast(go, "spawned");
+                    foreach (var b in go.GetComponentsInChildren<Rigidbody>()) b.isKinematic = true;
+                    yield return null;
+                    Beast(go, "one frame on");
+                    yield return new WaitForSecondsRealtime(0.5f);
+                    Beast(go, "half a second on");
+                }
                 if (name.StartsWith("wake"))
                 {
                     var task = CraftData.GetPrefabForTechTypeAsync(TechType.Seamoth, false);
@@ -391,6 +443,12 @@ namespace Regraphiced
                     Plugin.SharpTextures.Value = mode != "oldtex";
                     // In "gloss" scenes the middle shot is the mod with the game's own reflections.
                     if (name.Contains("gloss")) Plugin.Reflections.Value = mode == "oldtex" ? 0 : 1;
+                    if (name.StartsWith("day") || name.StartsWith("deep") || name.StartsWith("kelp") || name == "seamothkelp")
+                    {
+                        bool now = mode != "oldtex";
+                        Plugin.CloudBeams.Value = Plugin.CloudShadows.Value = Plugin.DeepGlow.Value = now ? 1 : 0;
+                        Plugin.SurfaceStyle.Value = now;
+                    }
                     // In lamp scenes the middle shot is the mod without lamp shadows.
                     if (name.StartsWith("torch") || name.StartsWith("seamoth")) Plugin.LampShadows.Value = mode == "oldtex" ? 0 : 2;
                     Plugin.Refresh();
@@ -410,6 +468,16 @@ namespace Regraphiced
                     for (int i = 0; i < 5; i++) yield return null;
                     Plugin.Log.LogInfo($"shots: {name} {mode} {ms:F2} ms tex={Textures.Megabytes}MB gfx={UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() >> 20}MB {GiRenderer.Main?.LampReport()} cam={MainCamera.camera.transform.position}");
                 }
+            }
+
+            static void Beast(GameObject go, string when)
+            {
+                if (go == null) { Plugin.Log.LogInfo($"shots: beast {when}: destroyed"); return; }
+                var cam = MainCamera.camera.transform;
+                var all = go.GetComponentsInChildren<Renderer>(true);
+                Plugin.Log.LogInfo($"shots: beast {when}: {go.name} active={go.activeInHierarchy} parent={go.transform.parent} at={go.transform.position} cam={cam.position} facing={cam.forward} scale={go.transform.lossyScale}");
+                foreach (var x in all.Take(6))
+                    Plugin.Log.LogInfo($"shots:   {x.name} {x.GetType().Name} on={x.enabled} active={x.gameObject.activeInHierarchy} seen={x.isVisible} layer={x.gameObject.layer} centre={x.bounds.center} size={x.bounds.size}");
             }
 
             // One tab-separated line per material property in view, plus every terrain material: input for texture work.
