@@ -18,7 +18,7 @@ namespace Regraphiced
             SunShafts, LampShafts, ShaftMotion, ShaftContrast, Sharpness, Contrast, Vibrance, LivingGlow, Vignette, Grain, SplitTone,
             Mood, DarkBrightness, PlayerLights, SurfaceDetail, ShadowDistance, Clarity, Caustics, LeafLight, Particles, DistanceBlur, Clouds, Silt, Bubbles, Wakes, HorizonHaze, RareEvents, RingBrightness, Reflections, CloudShadows, CloudBeams, DeepGlow;
         internal static ConfigEntry<int> TextureMinFps;
-        internal static ConfigEntry<bool> SurfaceStyle, SharpTextures, Sky, CinematicDay, PlanetRings, MakeTextures, CheckUpdates;
+        internal static ConfigEntry<bool> SurfaceStyle, OpenSea, SharpTextures, Sky, CinematicDay, PlanetRings, MakeTextures, CheckUpdates;
         internal static float StockBloom = -1;
         internal static ConfigEntry<int> GiHistory, LampShadows;
         internal const string Version = "1.0.1";
@@ -72,6 +72,7 @@ namespace Regraphiced
             DeepGlow = Range("Mood", "DeepGlow", 1f, 0f, 3f, "Glowing haze of the deep places: the Lost River, the lava zone and others.");
             Caustics = Range("Water", "Caustics", 1f, 0f, 3f, "Extra brightness of moving light patterns on the seabed.");
             SurfaceStyle = Config.Bind("Water", "SurfaceStyle", true, "Sharper glints, more foam and sea-green backlight on the water surface.");
+            OpenSea = Config.Bind("Water", "OpenSea", true, "Long swell, wind streaks and mirrored sky on far water, in place of the repeating wave pattern.");
             Particles = Range("Water", "Particles", 1f, 0f, 3f, "Drifting specks that catch sunbeams and lamps.");
             DistanceBlur = Range("Water", "DistanceBlur", 0.7f, 0f, 1.5f, "Softness of far terrain under water.");
             Silt = Range("Water", "Silt", 1f, 0f, 3f, "Clouds of sand kicked up when moving close to the seabed.");

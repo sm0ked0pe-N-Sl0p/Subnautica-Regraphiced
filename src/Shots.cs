@@ -449,6 +449,7 @@ namespace Regraphiced
                         Plugin.CloudBeams.Value = Plugin.CloudShadows.Value = Plugin.DeepGlow.Value = now ? 1 : 0;
                         Plugin.SurfaceStyle.Value = now;
                     }
+                    if (name.StartsWith("sea") && !name.StartsWith("seamoth")) Plugin.OpenSea.Value = mode != "oldtex";
                     // In lamp scenes the middle shot is the mod without lamp shadows.
                     if (name.StartsWith("torch") || name.StartsWith("seamoth")) Plugin.LampShadows.Value = mode == "oldtex" ? 0 : 2;
                     Plugin.Refresh();

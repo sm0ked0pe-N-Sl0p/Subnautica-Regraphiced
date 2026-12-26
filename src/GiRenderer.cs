@@ -429,7 +429,7 @@ namespace Regraphiced
             domeOn = on && pos.y > -150 && paintedHidden;
             night = 0;
             mat.SetVector("_RgShadeAt", Vector4.zero);
-            mat.SetVector("_RgSkyFx", new Vector4(0, 0, Plugin.SurfaceStyle.Value ? 1 : 0));
+            mat.SetVector("_RgSkyFx", new Vector4(0, 0, Plugin.SurfaceStyle.Value ? 1 : 0, Plugin.OpenSea.Value ? 1 : 0));
             mat.SetFloat("_RgDomeOn", !domeOn ? 0 : domeReady ? 1 : 2);
             if (!domeOn) domeReady = false;
             if (!skyOn && !domeOn) return;
@@ -469,7 +469,7 @@ namespace Regraphiced
                 mat.SetVector("_RgShadeSun", shadeSun);
                 bool inside = Player.main != null && Player.main.IsInside();
                 mat.SetVector("_RgShadeAt", new Vector4(shadeAt.x, shadeAt.y, ShadeReach, Mathf.Max(0.001f, Plugin.CloudShadows.Value * (1 - night) * Mathf.InverseLerp(-140, -60, pos.y))));
-                mat.SetVector("_RgSkyFx", new Vector4(inside ? 0 : Plugin.CloudBeams.Value, inside ? 0 : 0.5f * Plugin.CloudShadows.Value, Plugin.SurfaceStyle.Value ? 1 : 0));
+                mat.SetVector("_RgSkyFx", new Vector4(inside ? 0 : Plugin.CloudBeams.Value, inside ? 0 : 0.5f * Plugin.CloudShadows.Value, Plugin.SurfaceStyle.Value ? 1 : 0, Plugin.OpenSea.Value ? 1 : 0));
             }
             RareEvents();
             if (!skyOn) night = 0;
@@ -778,6 +778,7 @@ namespace Regraphiced
                 {
                     mat.SetFloat("_RgDomeStep", ++domeStep);
                     gi.Blit(dome[domeStep & 1], dome[domeStep + 1 & 1], mat, (int)Pass.DomeClouds);
+                    gi.GenerateMips(dome[domeStep + 1 & 1]);
                 }
                 gi.SetGlobalTexture("_RgDome", dome[domeStep + 1 & 1]);
                 if (!domeReady || Time.frameCount % (cam.transform.position.y > 0 ? 4 : 12) == 0)
@@ -910,7 +911,7 @@ namespace Regraphiced
             {
                 hist[i] = Make(w, h, hdr);
                 clouds[i] = Make(w, h, hdr);
-                dome[i] = Make(768, 768, hdr);
+                dome[i] = Make(768, 768, hdr, true);
                 refl[i] = Make(w, h, hdr);
                 meta[i] = Make(w, h, RenderTextureFormat.RGFloat);
                 meta[i].filterMode = FilterMode.Point;

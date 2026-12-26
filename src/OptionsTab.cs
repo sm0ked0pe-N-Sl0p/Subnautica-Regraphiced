@@ -38,6 +38,7 @@ namespace Regraphiced
             Toggle(p, t, "New sky", Plugin.Sky);
             Slider(p, t, "3D clouds", Plugin.Clouds);
             Toggle(p, t, "Cinematic day", Plugin.CinematicDay);
+            Toggle(p, t, "Cinematic open sea", Plugin.OpenSea);
             Slider(p, t, "Cloud shadows", Plugin.CloudShadows);
             Slider(p, t, "Sunbeams through clouds", Plugin.CloudBeams);
             Toggle(p, t, "Planet rings", Plugin.PlanetRings);

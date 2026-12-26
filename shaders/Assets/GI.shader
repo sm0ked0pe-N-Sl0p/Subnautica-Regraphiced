@@ -644,7 +644,7 @@ Shader "Hidden/Regraphiced/GI"
     float4 _RgCloud;                 // coverage, wind time, sunset strength, night strength
     float4 _RgCloudLight;            // light on the clouds (rgb)
     float4 _RgCloudSky;              // sky light on the clouds (rgb)
-    float4 _RgSkyFx;                 // sunbeams under the clouds, shade on sea and land, sea style, -
+    float4 _RgSkyFx;                 // sunbeams under the clouds, shade on sea and land, sea style, open sea
     float _RgSea;                    // haze over the sea
     float _RgRings;
     float4 _RgEvents;                // aurora curtains, storm, lightning, shooting star
@@ -758,7 +758,8 @@ Shader "Hidden/Regraphiced/GI"
     float _RgDomeStep;
     float _RgDomeOn;                 // 0 off, 1 running, 2 first frame
     float3 DomeDir(float2 uv) { float2 p = (uv - 0.5) * 2.2; float k = dot(p, p); return float3(2 * p.x, 1 - k, 2 * p.y) / (1 + k); }
-    float4 Dome(float3 v) { return tex2Dlod(_RgDome, float4(v.xz / (1 + max(v.y, 0)) / 2.2 + 0.5, 0, 0)); }
+    float2 DomeUV(float3 v) { return v.xz / (1 + max(v.y, 0)) / 2.2 + 0.5; }
+    float4 Dome(float3 v) { return tex2Dlod(_RgDome, float4(DomeUV(v), 0, 0)); }
 
     float4 DomeClouds(v2f_img i) : SV_Target
     {
@@ -983,6 +984,65 @@ Shader "Hidden/Regraphiced/GI"
             + float3(1, 0.45, 0.18) * _RgCloud.z * pow(1 - saturate(-v.y), 6) * (0.4 + 0.6 * smoothstep(-0.2, 0.9, dot(normalize(v.xz), normalize(S.xz)))) * saturate(0.5 + slope.x * 2) * 0.12) * near;
     }
 
+    // A slanted cut through the noise block never lines up with itself again, unlike the game's square patch of waves.
+    float3 SeaNoise(float2 p, float size, float t) { return tex3Dlod(_RgNoise, float4(p / size, dot(p, float2(0.371, 0.227)) / size + t, 0)).rgb; }
+
+    // Farther out the game repeats one patch of waves all the way to the horizon. This takes over there:
+    // the same water with the pattern averaged away, and waves of several sizes and a long swell drawn on top.
+    // Colour only, so whatever floats still sits right.
+    float4 OpenSea(float2 uv, float3 v, float3 cam, float sea, float dist, float3 air)
+    {
+        // From up high the pattern shows close by too.
+        float high = smoothstep(10, 50, cam.y);
+        float W = smoothstep(45 * (1 - high), lerp(260, 70, high), sea) * smoothstep(3, 18, dist - sea) * _RgSkyFx.w;
+        if (W <= 0) return 0;
+        // Only water goes into the average, not hulls, hands or sky.
+        float2 r = float2(0.05 * _RgProj.x / _RgProj.y, min(0.05, -v.y * _RgProj.y * 0.2));
+        float4 sum = float4(tex2Dlod(_RgGlow, float4(uv, 0, 3)).rgb, 1) * 0.5;
+        for (int k = 0; k < 14; k++)
+        {
+            float2 q = uv + r * sqrt((k + 0.5) / 14) * float2(cos(k * 2.399963), sin(k * 2.399963));
+            float3 d = SkyDir(q);
+            bool wet = d.y < -0.001 && EyeRaw(q) * length(ViewPos(q, 1)) > cam.y / -d.y;
+            if (wet && all(q == saturate(q))) sum += float4(tex2Dlod(_RgGlow, float4(q, 0, 4)).rgb, 1);
+        }
+        float3 base = sum.rgb / sum.w;
+
+        const float2 wind = float2(0.861, 0.509);
+        float2 at = (cam + v * sea).xz, side = float2(-wind.y, wind.x);
+        // Waves smaller than a pixel would only flicker.
+        float foot = sea * sqrt(sea / cam.y) * _RgSize.w / _RgProj.y;
+        // Waves from long swell down to chop, the short ones coming from ever more directions.
+        // Their lengths share no common multiple, so the sum never repeats.
+        float2 bent = at + (SeaNoise(at, 1900, 0.2).rg - 0.5) * 60, slope = 0;
+        // Gusts whip up the chop in patches drawn out along the wind and leave slicks between them.
+        float2 blown = float2(dot(at, wind) / 2.6, dot(at, side)) - float2(_RgTime * 2, 0);
+        float gust = 0.65 + smoothstep(0.32, 0.6, SeaNoise(blown, 520, 0.6 + _RgTime * 0.002).r);
+        float len = 230;
+        for (int m = 0; m < 30; m++)
+        {
+            float q = m / 29.0, a = (frac(m * 0.61803399 + 0.31) - 0.5) * (1 + 3.6 * q), turn = 6.2831853 / len;
+            float2 dir = wind * cos(a) + side * sin(a);
+            float ph = dot(bent, dir) * turn + m * 2.4 - _RgTime * sqrt(9.8 * turn);
+            // Narrow crests, wide troughs.
+            slope += dir * cos(ph) * exp(sin(ph) - 1) * (0.05 + 0.19 * q) * (q > 0.3 ? gust : 1) * saturate(1.4 - foot * 4 / len);
+            len *= 0.83;
+        }
+
+        float3 n = normalize(float3(slope.x, 1, slope.y));
+        float face = dot(-v, n), c = 0.5 * (face + sqrt(face * face + 0.02));
+        // The mirrored sky. Ripples too small to draw blur it, or clouds in it would look like marble.
+        float3 u = reflect(v, n);
+        u = normalize(float3(u.x, abs(u.y) + 0.17, u.z));
+        float4 cl = _RgDomeOn > 0 ? tex2Dlod(_RgDome, float4(DomeUV(u), 0, 5.5)) : float4(0, 0, 0, 1);
+        float3 sky = air * lerp(1, 0.5, u.y) * cl.a + cl.rgb, S = _RgSkySun.xyz;
+        // Slopes that face us show the dark water below, slopes that face the sun shine through.
+        float lit = exp(1.5 * dot(slope, S.xz) * saturate(S.y * 4) - 1.7 * dot(slope, v.xz));
+        lit = lit / (1 + 0.35 * lit) * 1.35;
+        float3 col = lerp(base * lit * lerp(1, float3(0.9, 1.05, 0.95), saturate(lit - 1)), sky, 0.03 + 0.62 * pow(1 - saturate(c), 4.5));
+        return float4(col, W);
+    }
+
     // Distant sea and land fade into the colour of the sky behind them, which softens the horizon and gives scale.
     float4 SeaHaze(v2f_img i) : SV_Target
     {
@@ -1013,8 +1073,9 @@ Shader "Hidden/Regraphiced/GI"
             float2 at = (cam + v * sea).xz, drift = _RgTime * float2(2.2, 1.3);
             float gust = tex3Dlod(_RgNoise, float4((at + drift) / 900, 0.4, 0)).r * 0.6 + tex3Dlod(_RgNoise, float4((at + drift * 0.6) / 230, 0.7, 0)).r * 0.4;
             float rough = smoothstep(0.25, 0.7, gust);
-            shade = 1 - (1 - shade) * (1 - 0.4 * rough * smoothstep(40, 300, sea) * exp(-sea / 5000) * _RgSkyFx.z);
+            shade = 1 - (1 - shade) * (1 - lerp(0.4, 0.2, _RgSkyFx.w) * rough * smoothstep(40, 300, sea) * exp(-sea / 5000) * _RgSkyFx.z);
         }
+        float4 far = water && _RgSkyFx.w > 0 ? OpenSea(i.uv, v, cam, sea, dist, air) : 0;
         // Sunbeams: haze below the clouds lights up where the sun gets through and stays dim where it doesn't.
         if (_RgSkyFx.x > 0 && _RgShadeAt.w > 0 && _RgCloud.w < 1)
         {
@@ -1027,7 +1088,7 @@ Shader "Hidden/Regraphiced/GI"
             light += _RgCloudLight.rgb * fog * lit * lit * (0.02 + 0.4 * toSun);
             shade = 1 - (1 - shade) * (1 - saturate(fog * (1 - lit) * (0.35 + 0.8 * toSun)));
         }
-        return float4((air * a * (1 - shade) + light) * tex2Dlod(_RgExposure, 0.5).r, 1 - (1 - a) * (1 - shade));
+        return float4(((air * a + far.rgb * far.a * (1 - a)) * (1 - shade) + light) * tex2Dlod(_RgExposure, 0.5).r, 1 - (1 - a) * (1 - shade) * (1 - far.a));
     }
 
     // ---- Reflections: one ray per half-size pixel, averaged over frames
