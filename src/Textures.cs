@@ -17,7 +17,7 @@ namespace Regraphiced
         class Entry { public string path; public Texture2D stock, sharp; public bool queued; }
         class Loaded { public Entry entry; public int format, width, height, mips; public byte[] data; }
 
-        static readonly string[] SlotNames = { "_MainTex", "_BumpMap", "_SpecTex", "_CapTexture", "_SideTexture", "_CapBumpMap", "_SideBumpMap" };
+        static readonly string[] SlotNames = { "_MainTex", "_BumpMap", "_SpecTex", "_CapTexture", "_SideTexture", "_CapBumpMap", "_SideBumpMap", "_EmissiveTex", "_EmissiveTex2" };
         static readonly int[] Slots = System.Array.ConvertAll(SlotNames, Shader.PropertyToID);
 
         readonly Dictionary<string, Entry> files = new Dictionary<string, Entry>();
